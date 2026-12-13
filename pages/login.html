@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign in — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .sample-account-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border-top: 1px solid var(--rule);
+    }
+
+    .sample-account-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-3);
+      padding: var(--space-3) 0;
+      border-bottom: 1px solid var(--rule);
+      flex-wrap: wrap;
+    }
+
+    .sample-account-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule">
+    <div class="brand-rule" aria-hidden="true">
+      <div class="brand-rule-blue"></div>
+      <div class="brand-rule-red"></div>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a id="login-dealership-name" class="dealership-name" href="../index.html">[Dealership name]</a>
+      <div id="login-topbar-actions" class="topbar-actions">
+        <a class="btn btn-quiet" href="../index.html">Phase launcher</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <div class="auth-wrap stack-5">
+      <section class="panel stack-4" aria-labelledby="login-heading">
+        <div>
+          <h1 id="login-heading">Sign in</h1>
+          <p id="login-subtitle" class="page-subtitle">Enter your username and password.</p>
+        </div>
+
+        <div id="login-error" class="alert alert-error is-hidden" role="alert" aria-live="polite">
+          <div class="alert-body">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+            <span id="login-error-text"></span>
+          </div>
+        </div>
+
+        <form id="login-form" class="form-stack" novalidate>
+          <div class="field">
+            <label id="login-identifier-label" class="field-label" for="login-identifier">Username</label>
+            <input id="login-identifier" class="field-control" type="text" autocomplete="username" placeholder="Enter your username">
+          </div>
+
+          <div class="field">
+            <label id="login-passcode-label" class="field-label" for="login-passcode">Password</label>
+            <input id="login-passcode" class="field-control" type="password" autocomplete="current-password" placeholder="Enter your password">
+            <span id="login-proto-help" class="field-help is-hidden">Sample accounts in this prototype use passcode 1234.</span>
+          </div>
+
+          <div>
+            <button id="login-submit-btn" type="submit" class="btn btn-primary btn-full">Sign in</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="sample-accounts-section" class="panel proto-only stack-3 is-hidden" aria-labelledby="sample-accounts-heading">
+        <div>
+          <div class="type-caption" style="color: var(--blue-700); font-weight: 600;">Prototype only</div>
+          <h2 id="sample-accounts-heading" style="margin-top: var(--space-1);">Quick sign in by role</h2>
+          <p class="type-table muted" style="margin-top: var(--space-1);">Pick a sample account to test how menus and permissions change for each staff category.</p>
+        </div>
+
+        <ul id="sample-accounts-list" class="sample-account-list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var serverMode = window.HPG_API.isServerMode();
+      var dealership = window.HPG_API.getDealership();
+      var nameEl = document.getElementById("login-dealership-name");
+      if (nameEl) {
+        nameEl.textContent = dealership.name;
+      }
+
+      window.HPG_UI.renderPrototypeStrip(false);
+      window.HPG_UI.renderFooter();
+
+      var identifierInput = document.getElementById("login-identifier");
+      var passcodeInput = document.getElementById("login-passcode");
+      var errorBox = document.getElementById("login-error");
+      var errorText = document.getElementById("login-error-text");
+
+      function showError(msg) {
+        errorText.textContent = msg;
+        errorBox.classList.remove("is-hidden");
+      }
+
+      if (serverMode) {
+        // If already authenticated on the server, go straight to dashboard.
+        window.HPG_API.getCurrentUser().then(function (user) {
+          if (user) {
+            window.location.href = "dashboard.html";
+          }
+        });
+      } else {
+        // Prototype file:// mode: show sample defaults and quick role sign-in buttons.
+        document.getElementById("login-subtitle").textContent = "Enter your employee ID, username, or phone number and passcode.";
+        document.getElementById("login-identifier-label").textContent = "Employee ID, username, or phone";
+        document.getElementById("login-passcode-label").textContent = "Passcode";
+        identifierInput.placeholder = "EMP-001 or admin";
+        identifierInput.value = "EMP-001";
+        passcodeInput.placeholder = "Enter passcode";
+        passcodeInput.value = "1234";
+        document.getElementById("login-proto-help").classList.remove("is-hidden");
+
+        var sampleSection = document.getElementById("sample-accounts-section");
+        sampleSection.classList.remove("is-hidden");
+
+        var sampleList = document.getElementById("sample-accounts-list");
+        var rolesOrder = ["admin", "office", "godown", "delivery", "driver"];
+
+        rolesOrder.forEach(function (roleKey) {
+          var meta = window.HPG_AUTH.ROLES[roleKey];
+          window.HPG_API.getEmployeeById(meta.sampleEmployeeId).then(function (emp) {
+            if (!emp) return;
+
+            var li = document.createElement("li");
+            li.className = "sample-account-row";
+
+            var info = document.createElement("div");
+            info.className = "sample-account-info";
+            info.innerHTML =
+              "<strong>" + window.HPG_UI.escapeHtml(meta.label) + " — " + window.HPG_UI.escapeHtml(emp.name) + "</strong>" +
+              '<span class="type-caption">' + window.HPG_UI.escapeHtml(emp.id) + " · " + window.HPG_UI.escapeHtml(meta.description) + "</span>";
+
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "btn btn-secondary";
+            btn.textContent = "Sign in as " + meta.label;
+            btn.addEventListener("click", function () {
+              window.HPG_AUTH.signInAsSampleAccount(emp.id).then(function (res) {
+                if (!res.ok) {
+                  showError(res.error);
+                  return;
+                }
+                window.location.href = "dashboard.html";
+              });
+            });
+
+            li.appendChild(info);
+            li.appendChild(btn);
+            sampleList.appendChild(li);
+          });
+        });
+      }
+
+      var form = document.getElementById("login-form");
+      var submitBtn = document.getElementById("login-submit-btn");
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        errorBox.classList.add("is-hidden");
+        submitBtn.disabled = true;
+
+        window.HPG_AUTH.signInWithCredentials(identifierInput.value, passcodeInput.value)
+          .then(function (result) {
+            submitBtn.disabled = false;
+            if (!result.ok) {
+              showError(result.error);
+              return;
+            }
+            window.location.href = "dashboard.html";
+          })
+          .catch(function () {
+            submitBtn.disabled = false;
+            showError("Could not reach the server. Check your connection and try again.");
+          });
+      });
+    })();
+  </script>
+</body>
+</html>

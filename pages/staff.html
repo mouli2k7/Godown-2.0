@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Staff accounts — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      window.HPG_UI.initShell({
+        pageKey: "staff",
+        pageTitle: "Staff accounts"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var ctx = shell.context;
+        var serverMode = window.HPG_API.isServerMode();
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+        var editingId = null;
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Staff accounts</h1>" +
+          '<p class="page-subtitle">Manage employee accounts and roles. Every change is recorded in the audit log.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<button type="button" id="new-staff-btn" class="btn btn-primary">Add staff member</button>' +
+          "</div>" +
+          "</div>" +
+          '<section id="staff-form-section" class="section is-hidden" aria-labelledby="staff-form-heading">' +
+          '<div class="panel stack-4" style="max-width: 40rem;">' +
+          '<div class="cluster" style="justify-content: space-between;">' +
+          '<h2 id="staff-form-heading">Add staff member</h2>' +
+          '<button type="button" id="cancel-form-btn" class="btn btn-quiet">Cancel</button>' +
+          "</div>" +
+          '<div id="staff-form-error" class="alert alert-error is-hidden" role="alert" aria-live="polite">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.cross + '<span id="staff-form-error-text"></span></div>' +
+          "</div>" +
+          '<form id="staff-form" class="form-stack" novalidate>' +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-name">Full name</label>' +
+          '<input id="staff-name" class="field-control" type="text" placeholder="Enter employee full name">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-username">Username</label>' +
+          '<input id="staff-username" class="field-control" type="text" placeholder="Short sign-in name without spaces">' +
+          '<span class="field-help">Used to sign in. Lowercase letters and numbers, no spaces.</span>' +
+          "</div>" +
+          '<div id="staff-password-field" class="field">' +
+          '<label id="staff-password-label" class="field-label" for="staff-password">Password</label>' +
+          '<input id="staff-password" class="field-control" type="password" placeholder="At least 6 characters">' +
+          '<span id="staff-password-help" class="field-help">Minimum 6 characters.</span>' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-role">Role</label>' +
+          '<select id="staff-role" class="field-control">' +
+          '<option value="delivery">Delivery staff</option>' +
+          '<option value="godown">Godown staff</option>' +
+          '<option value="driver">Driver</option>' +
+          '<option value="office">Office staff</option>' +
+          '<option value="admin">Admin</option>' +
+          "</select>" +
+          '<span class="field-help">Role determines which menus and records the employee can open.</span>' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-phone">Phone number <span class="field-optional">(optional)</span></label>' +
+          '<input id="staff-phone" class="field-control" type="tel" placeholder="10-digit mobile number">' +
+          "</div>" +
+          '<div class="cluster">' +
+          '<button type="submit" id="save-staff-btn" class="btn btn-primary">Save staff account</button>' +
+          '<button type="button" id="reset-form-btn" class="btn btn-secondary">Cancel</button>' +
+          "</div>" +
+          "</form>" +
+          "</div>" +
+          "</section>" +
+          '<section class="section" aria-labelledby="staff-list-heading">' +
+          '<div class="filter-bar">' +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-search">Search name, username or ID</label>' +
+          '<input id="staff-search" class="field-control" type="search" placeholder="Search by name, username, ID, or phone">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-role">Filter by role</label>' +
+          '<select id="filter-role" class="field-control">' +
+          '<option value="all">All roles</option>' +
+          '<option value="admin">Admin</option>' +
+          '<option value="office">Office staff</option>' +
+          '<option value="godown">Godown staff</option>' +
+          '<option value="delivery">Delivery staff</option>' +
+          '<option value="driver">Driver</option>' +
+          "</select>" +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-status">Status</label>' +
+          '<select id="filter-status" class="field-control">' +
+          '<option value="all">All statuses</option>' +
+          '<option value="active">Active only</option>' +
+          '<option value="inactive">Inactive only</option>' +
+          "</select>" +
+          "</div>" +
+          "</div>" +
+          '<div id="staff-table-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var formSection = document.getElementById("staff-form-section");
+        var formHeading = document.getElementById("staff-form-heading");
+        var formEl = document.getElementById("staff-form");
+        var formError = document.getElementById("staff-form-error");
+        var formErrorText = document.getElementById("staff-form-error-text");
+        var nameInput = document.getElementById("staff-name");
+        var usernameInput = document.getElementById("staff-username");
+        var passwordField = document.getElementById("staff-password-field");
+        var passwordLabel = document.getElementById("staff-password-label");
+        var passwordInput = document.getElementById("staff-password");
+        var passwordHelp = document.getElementById("staff-password-help");
+        var roleInput = document.getElementById("staff-role");
+        var phoneInput = document.getElementById("staff-phone");
+        var saveBtn = document.getElementById("save-staff-btn");
+
+        var searchInput = document.getElementById("staff-search");
+        var roleFilter = document.getElementById("filter-role");
+        var statusFilter = document.getElementById("filter-status");
+        var tableWrap = document.getElementById("staff-table-wrap");
+
+        if (!serverMode) {
+          passwordField.classList.add("is-hidden");
+        }
+
+        function openForm(employee) {
+          formError.classList.add("is-hidden");
+          passwordInput.value = "";
+          if (employee) {
+            editingId = employee.id;
+            formHeading.textContent = "Edit staff member (" + employee.id + ")";
+            saveBtn.textContent = "Save changes";
+            nameInput.value = employee.name || "";
+            usernameInput.value = employee.username || "";
+            roleInput.value = employee.role || "delivery";
+            phoneInput.value = employee.phone || "";
+            if (serverMode) {
+              passwordLabel.innerHTML = 'New password <span class="field-optional">(optional)</span>';
+              passwordInput.placeholder = "Leave blank to keep current password";
+              passwordHelp.textContent = "Leave blank to keep the existing password.";
+            }
+          } else {
+            editingId = null;
+            formHeading.textContent = "Add staff member";
+            saveBtn.textContent = "Save staff account";
+            nameInput.value = "";
+            usernameInput.value = "";
+            roleInput.value = "delivery";
+            phoneInput.value = "";
+            if (serverMode) {
+              passwordLabel.textContent = "Password";
+              passwordInput.placeholder = "At least 6 characters";
+              passwordHelp.textContent = "Minimum 6 characters.";
+            }
+          }
+          formSection.classList.remove("is-hidden");
+          nameInput.focus();
+        }
+
+        function closeForm() {
+          editingId = null;
+          formSection.classList.add("is-hidden");
+          formError.classList.add("is-hidden");
+        }
+
+        document.getElementById("new-staff-btn").addEventListener("click", function () {
+          openForm(null);
+        });
+        document.getElementById("cancel-form-btn").addEventListener("click", closeForm);
+        document.getElementById("reset-form-btn").addEventListener("click", closeForm);
+
+        formEl.addEventListener("submit", function (event) {
+          event.preventDefault();
+          formError.classList.add("is-hidden");
+
+          var payload = {
+            name: nameInput.value,
+            username: usernameInput.value,
+            role: roleInput.value,
+            phone: phoneInput.value
+          };
+          if (serverMode && passwordInput.value) {
+            payload.password = passwordInput.value;
+          } else if (serverMode && !editingId) {
+            payload.password = passwordInput.value;
+          }
+
+          var op = editingId
+            ? window.HPG_API.updateEmployee(editingId, payload, ctx.effectiveUser)
+            : window.HPG_API.createEmployee(payload, ctx.effectiveUser);
+
+          op.then(function (result) {
+            if (!result.ok) {
+              formErrorText.textContent = result.error;
+              formError.classList.remove("is-hidden");
+              return;
+            }
+
+            var message = editingId
+              ? "Saved changes for " + result.employee.name + "."
+              : "Added " + result.employee.name + " (" + result.employee.id + ").";
+
+            closeForm();
+            renderTable();
+            window.HPG_UI.showToast(message, false);
+          });
+        });
+
+        function renderTable() {
+          window.HPG_API.getEmployees().then(function (all) {
+            var q = searchInput.value.trim().toLowerCase();
+            var rFilter = roleFilter.value;
+            var sFilter = statusFilter.value;
+
+            var filtered = all.filter(function (emp) {
+              if (rFilter !== "all" && emp.role !== rFilter) return false;
+              if (sFilter === "active" && !emp.active) return false;
+              if (sFilter === "inactive" && emp.active) return false;
+              if (q) {
+                var hay = (emp.id + " " + (emp.username || "") + " " + emp.name + " " + (emp.phone || "")).toLowerCase();
+                if (hay.indexOf(q) === -1) return false;
+              }
+              return true;
+            });
+
+            if (filtered.length === 0) {
+              tableWrap.innerHTML =
+                '<div class="empty-state">' +
+                "<p>No staff accounts match the current filters.</p>" +
+                '<button type="button" id="clear-staff-filters" class="btn btn-secondary">Clear filters</button>' +
+                "</div>";
+              document.getElementById("clear-staff-filters").addEventListener("click", function () {
+                searchInput.value = "";
+                roleFilter.value = "all";
+                statusFilter.value = "all";
+                renderTable();
+              });
+              return;
+            }
+
+            var rowsHtml = filtered
+              .map(function (emp) {
+                var roleClass = emp.role === "admin" ? "role-tag role-tag-admin" : "role-tag";
+                var statusBadge = emp.active
+                  ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Active</span>"
+                  : '<span class="badge badge-error">' + window.HPG_UI.ICONS.cross + "Inactive</span>";
+
+                var isSelf = emp.id === ctx.effectiveUser.id || emp.employeeCode === ctx.effectiveUser.employeeCode;
+                var toggleAction = "";
+                if (emp.active) {
+                  toggleAction = isSelf
+                    ? '<span class="type-caption">Current user</span>'
+                    : '<button type="button" class="btn btn-danger" data-toggle-active="' + esc(emp.id) + '">Deactivate</button>';
+                } else {
+                  toggleAction =
+                    '<button type="button" class="btn btn-secondary" data-toggle-active="' + esc(emp.id) + '">Reactivate</button>';
+                }
+
+                return (
+                  "<tr>" +
+                  "<td>" + esc(emp.id) + "</td>" +
+                  '<td data-label="Name"><strong>' + esc(emp.name) + "</strong></td>" +
+                  '<td data-label="Username">' + esc(emp.username || "—") + "</td>" +
+                  '<td data-label="Role"><span class="' + roleClass + '">' + esc(window.HPG_AUTH.getRoleLabel(emp.role)) + "</span></td>" +
+                  '<td data-label="Phone" class="tabular-nums">' + esc(emp.phone || "—") + "</td>" +
+                  '<td data-label="Status">' + statusBadge + "</td>" +
+                  '<td data-label="Actions">' +
+                  '<div class="cluster">' +
+                  '<button type="button" class="btn btn-secondary" data-edit-id="' + esc(emp.id) + '">Edit</button>' +
+                  toggleAction +
+                  "</div>" +
+                  "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            tableWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              '<caption id="staff-list-heading" class="ledger-caption">Staff directory (' + filtered.length + ")</caption>" +
+              "<thead>" +
+              "<tr>" +
+              '<th scope="col">Staff ID</th>' +
+              '<th scope="col">Full name</th>' +
+              '<th scope="col">Username</th>' +
+              '<th scope="col">Role</th>' +
+              '<th scope="col">Phone</th>' +
+              '<th scope="col">Status</th>' +
+              '<th scope="col">Actions</th>' +
+              "</tr>" +
+              "</thead>" +
+              "<tbody>" +
+              rowsHtml +
+              "</tbody>" +
+              "</table>";
+          });
+        }
+
+        tableWrap.addEventListener("click", function (event) {
+          var editBtn = event.target.closest("[data-edit-id]");
+          if (editBtn) {
+            window.HPG_API.getEmployeeById(editBtn.getAttribute("data-edit-id")).then(function (emp) {
+              if (emp) openForm(emp);
+            });
+            return;
+          }
+
+          var toggleBtn = event.target.closest("[data-toggle-active]");
+          if (toggleBtn) {
+            window.HPG_API.getEmployeeById(toggleBtn.getAttribute("data-toggle-active")).then(function (targetEmp) {
+              if (!targetEmp) return;
+
+              if (targetEmp.active) {
+                window.HPG_UI.showConfirmDialog({
+                  title: "Deactivate staff account?",
+                  message:
+                    targetEmp.name +
+                    " (" +
+                    targetEmp.id +
+                    ") will no longer be able to sign in. Past attendance, trips, and audit records remain preserved.",
+                  cancelLabel: "Keep active",
+                  confirmLabel: "Deactivate staff account",
+                  isDanger: true,
+                  onConfirm: function () {
+                    window.HPG_API.updateEmployee(
+                      targetEmp.id,
+                      { name: targetEmp.name, username: targetEmp.username, role: targetEmp.role, phone: targetEmp.phone, active: false },
+                      ctx.effectiveUser
+                    ).then(function (res) {
+                      if (res.ok) {
+                        renderTable();
+                        window.HPG_UI.showToast("Deactivated " + targetEmp.name + ".", false);
+                      } else {
+                        window.HPG_UI.showToast(res.error || "Could not deactivate account.", true);
+                      }
+                    });
+                  }
+                });
+              } else {
+                window.HPG_API.updateEmployee(
+                  targetEmp.id,
+                  { name: targetEmp.name, username: targetEmp.username, role: targetEmp.role, phone: targetEmp.phone, active: true },
+                  ctx.effectiveUser
+                ).then(function (res) {
+                  if (res.ok) {
+                    renderTable();
+                    window.HPG_UI.showToast("Reactivated " + targetEmp.name + ".", false);
+                  } else {
+                    window.HPG_UI.showToast(res.error || "Could not reactivate account.", true);
+                  }
+                });
+              }
+            });
+          }
+        });
+
+        searchInput.addEventListener("input", renderTable);
+        roleFilter.addEventListener("change", renderTable);
+        statusFilter.addEventListener("change", renderTable);
+
+        renderTable();
+      });
+    })();
+  </script>
+</body>
+</html>

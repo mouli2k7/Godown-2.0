@@ -1,0 +1,175 @@
+/* ==========================================================================
+   Authentication & Role Context (assets/js/auth-sim.js)
+   Uses real server session when served over http(s)://, and prototype sample
+   accounts + role switcher when opened as file://.
+   ========================================================================== */
+
+(function () {
+  var ROLE_META = {
+    admin: {
+      key: "admin",
+      label: "Admin",
+      sampleEmployeeId: "EMP-001",
+      description: "Full access to staff accounts, audit log, approvals, and daily reports."
+    },
+    office: {
+      key: "office",
+      label: "Office staff",
+      sampleEmployeeId: "EMP-002",
+      description: "View own attendance only."
+    },
+    godown: {
+      key: "godown",
+      label: "Godown staff",
+      sampleEmployeeId: "EMP-003",
+      description: "Own attendance, cylinder movements, dispatches/returns, and correction requests."
+    },
+    delivery: {
+      key: "delivery",
+      label: "Delivery staff",
+      sampleEmployeeId: "EMP-004",
+      description: "Own attendance, personal trip history, and personal delivery totals only."
+    },
+    driver: {
+      key: "driver",
+      label: "Driver",
+      sampleEmployeeId: "EMP-007",
+      description: "Own attendance tracking only."
+    }
+  };
+
+  var PAGE_PERMISSIONS = {
+    dashboard: ["admin", "office", "godown", "delivery", "driver"],
+    staff: ["admin"],
+    "audit-log": ["admin"]
+  };
+
+  var MENU_ITEMS = [
+    {
+      pageKey: "dashboard",
+      label: "Daily overview",
+      href: "dashboard.html",
+      roles: ["admin", "office", "godown", "delivery", "driver"]
+    },
+    {
+      pageKey: "staff",
+      label: "Staff accounts",
+      href: "staff.html",
+      roles: ["admin"]
+    },
+    {
+      pageKey: "audit-log",
+      label: "Audit log",
+      href: "audit-log.html",
+      roles: ["admin"]
+    }
+  ];
+
+  window.HPG_AUTH = {
+    ROLES: ROLE_META,
+
+    getRoleLabel: function (roleKey) {
+      return ROLE_META[roleKey] ? ROLE_META[roleKey].label : roleKey;
+    },
+
+    getActiveContext: function () {
+      return window.HPG_API.getCurrentUser().then(function (signedIn) {
+        if (!signedIn) {
+          return {
+            isSignedIn: false,
+            signedInUser: null,
+            effectiveUser: null,
+            effectiveRole: null,
+            isRoleSwitched: false
+          };
+        }
+
+        if (window.HPG_API.isServerMode()) {
+          return {
+            isSignedIn: true,
+            signedInUser: signedIn,
+            effectiveUser: signedIn,
+            effectiveRole: signedIn.role,
+            isRoleSwitched: false
+          };
+        }
+
+        var overrideRole = window.HPG_API.getRoleOverride();
+        var effectiveRole = overrideRole && ROLE_META[overrideRole] ? overrideRole : signedIn.role;
+
+        if (effectiveRole === signedIn.role) {
+          return {
+            isSignedIn: true,
+            signedInUser: signedIn,
+            effectiveUser: signedIn,
+            effectiveRole: effectiveRole,
+            isRoleSwitched: false
+          };
+        }
+
+        var sampleId = ROLE_META[effectiveRole].sampleEmployeeId;
+        return window.HPG_API.getEmployeeById(sampleId).then(function (sampleUser) {
+          return {
+            isSignedIn: true,
+            signedInUser: signedIn,
+            effectiveUser: sampleUser || signedIn,
+            effectiveRole: effectiveRole,
+            isRoleSwitched: true
+          };
+        });
+      });
+    },
+
+    canAccessPage: function (roleKey, pageKey) {
+      var allowed = PAGE_PERMISSIONS[pageKey];
+      if (!allowed) return false;
+      return allowed.indexOf(roleKey) !== -1;
+    },
+
+    getMenuItemsForRole: function (roleKey) {
+      return MENU_ITEMS.filter(function (item) {
+        return item.roles.indexOf(roleKey) !== -1;
+      });
+    },
+
+    signInWithCredentials: function (identifier, password) {
+      return window.HPG_API.login(identifier, password);
+    },
+
+    signInAsSampleAccount: function (employeeId) {
+      if (window.HPG_API.isServerMode()) {
+        return Promise.resolve({ ok: false, error: "Sample sign-in is disabled in server mode." });
+      }
+      return window.HPG_API.getEmployeeById(employeeId).then(function (emp) {
+        if (!emp) return { ok: false, error: "Sample account was not found." };
+        if (!emp.active) return { ok: false, error: "This account is inactive." };
+        window.HPG_API.setRoleOverride(null);
+        window.HPG_API.setSession({ employeeId: emp.id, signedOut: false });
+        return { ok: true, employee: emp };
+      });
+    },
+
+    switchRolePreview: function (roleKey) {
+      if (window.HPG_API.isServerMode() || !ROLE_META[roleKey]) {
+        return Promise.resolve();
+      }
+      return window.HPG_API.getCurrentUser().then(function (signedIn) {
+        if (!signedIn) {
+          var sampleId = ROLE_META[roleKey].sampleEmployeeId;
+          window.HPG_API.setSession({ employeeId: sampleId, signedOut: false });
+          window.HPG_API.setRoleOverride(null);
+          return;
+        }
+        if (signedIn.role === roleKey) {
+          window.HPG_API.setRoleOverride(null);
+        } else {
+          window.HPG_API.setRoleOverride(roleKey);
+        }
+      });
+    },
+
+    signOut: function () {
+      return window.HPG_API.logout();
+    }
+  };
+})();

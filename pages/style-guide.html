@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Style guide — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .swatch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+      gap: var(--space-3);
+    }
+
+    .swatch {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control);
+      overflow: hidden;
+      background-color: var(--paper);
+    }
+
+    .swatch-colour {
+      height: 52px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .swatch-meta {
+      padding: var(--space-3);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .swatch-name {
+      font-size: 0.9375rem;
+      font-weight: 600;
+    }
+
+    .swatch-hex {
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+    }
+
+    .type-row {
+      padding: var(--space-4) 0;
+      border-bottom: 1px solid var(--rule);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-2);
+    }
+
+    @media (min-width: 640px) {
+      .type-row {
+        grid-template-columns: 220px 1fr;
+        align-items: baseline;
+      }
+    }
+
+    .type-spec {
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+    }
+
+    .scanner-sim-panel {
+      max-width: 36rem;
+      padding: var(--space-4);
+      background-color: var(--paper);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+    }
+
+    .demo-columns {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-5);
+    }
+
+    @media (min-width: 1024px) {
+      .demo-columns {
+        grid-template-columns: 1fr 1fr;
+        align-items: start;
+      }
+    }
+
+    .icon-gallery {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-4);
+    }
+
+    .icon-sample {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      padding: var(--space-2) var(--space-3);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-chip);
+      font-size: 0.8125rem;
+    }
+
+    .toc-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2) var(--space-4);
+      font-size: 0.9375rem;
+    }
+
+    .is-hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div class="proto-strip proto-only" role="region" aria-label="Prototype notice">
+    <div class="proto-strip-inner">
+      <div class="proto-strip-msg">
+        <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="16" x2="12" y2="12"></line>
+          <line x1="12" y1="8" x2="12.01" y2="8"></line>
+        </svg>
+        <span>Prototype. Data is sample data saved in this browser, and fingerprint scans are simulated.</span>
+      </div>
+      <a class="btn btn-quiet" href="../index.html">Back to launcher</a>
+    </div>
+  </div>
+
+  <div class="brand-rule" aria-hidden="true">
+    <div class="brand-rule-blue"></div>
+    <div class="brand-rule-red"></div>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="dealership-name" href="../index.html">[Dealership name]</a>
+      <div class="topbar-actions">
+        <label class="sr-only" for="proto-role-preview">Viewing as</label>
+        <div class="cluster proto-only" style="padding: 4px 10px;">
+          <span class="type-caption" style="color: var(--blue-700); font-weight: 600;">Viewing as</span>
+          <select id="proto-role-preview" class="field-control field-control-compact" aria-label="Viewing as">
+            <option value="admin" selected>Admin</option>
+            <option value="office">Office staff</option>
+            <option value="godown">Godown staff</option>
+            <option value="delivery">Delivery staff</option>
+            <option value="driver">Driver</option>
+          </select>
+        </div>
+        <span class="type-table"><strong>RK</strong> (Owner)</span>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <div class="page-header">
+      <div>
+        <h1>Visual design and style guide</h1>
+        <p class="page-subtitle">Phase 0 checkpoint — white ledger-paper base, blue ink actions, and sparing red margin and alerts.</p>
+      </div>
+      <div class="page-actions">
+        <a class="btn btn-secondary" href="../index.html">All phases</a>
+      </div>
+    </div>
+
+    <nav class="section" aria-label="Style guide sections">
+      <div class="toc-strip">
+        <a href="#colours">Colours</a>
+        <a href="#typography">Typography</a>
+        <a href="#cylinders-badges">Cylinders and badges</a>
+        <a href="#buttons">Buttons</a>
+        <a href="#forms">Form fields</a>
+        <a href="#godown-controls">Godown controls</a>
+        <a href="#tally-ledger">Tally strip and ledger table</a>
+        <a href="#panels">Panels</a>
+        <a href="#alerts-dialogs">Alerts, toasts and dialogs</a>
+        <a href="#confirmation-flow">Review and fingerprint flow</a>
+        <a href="#corrections-timeline">Corrections and timeline</a>
+        <a href="#empty-states">Empty states</a>
+      </div>
+    </nav>
+
+    <!-- 1. Colours -->
+    <section id="colours" class="section">
+      <div class="section-header">
+        <h2>Colour palette</h2>
+        <p>About 85 to 90% white and pale neutrals, 8 to 12% blue, and under 3% red. Status colours appear only in badges and alerts.</p>
+      </div>
+
+      <div class="stack-5">
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Paper and ink</h3>
+          <div class="swatch-grid">
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--paper);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Paper</span>
+                <span class="swatch-hex">#FFFFFF — --paper</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--paper-tint);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Paper tint</span>
+                <span class="swatch-hex">#F6F8FB — --paper-tint</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--ink);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Ink</span>
+                <span class="swatch-hex">#101B2E — --ink</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--ink-muted);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Muted ink</span>
+                <span class="swatch-hex">#4B5B73 — --ink-muted</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--ink-faint);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Faint ink (placeholders)</span>
+                <span class="swatch-hex">#66758C — --ink-faint</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Blue and ruling lines</h3>
+          <div class="swatch-grid">
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--blue-600);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Primary blue</span>
+                <span class="swatch-hex">#0A4DA2 — --blue-600</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--blue-700);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Blue hover</span>
+                <span class="swatch-hex">#083E83 — --blue-700</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--blue-800);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Blue pressed</span>
+                <span class="swatch-hex">#062F65 — --blue-800</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--blue-500);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Focus ring</span>
+                <span class="swatch-hex">#1B63C6 — --blue-500</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--blue-100);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Selected row</span>
+                <span class="swatch-hex">#D9E6F8 — --blue-100</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--blue-50);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Row hover / active menu</span>
+                <span class="swatch-hex">#EEF4FC — --blue-50</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--rule);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Ledger ruling line</span>
+                <span class="swatch-hex">#CFDDF2 — --rule</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Red and status accents</h3>
+          <div class="swatch-grid">
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--red-600);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Primary red</span>
+                <span class="swatch-hex">#D3262E — --red-600</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--red-700);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Red text</span>
+                <span class="swatch-hex">#B01E25 — --red-700</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--margin-red);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Ledger margin red</span>
+                <span class="swatch-hex">#E5787E — --margin-red</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--red-50);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Problem background</span>
+                <span class="swatch-hex">#FDEDEE — --red-50</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--green-700);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Confirmed status</span>
+                <span class="swatch-hex">#1B6E37 — --green-700</span>
+              </div>
+            </div>
+            <div class="swatch">
+              <div class="swatch-colour" style="background: var(--amber-800);"></div>
+              <div class="swatch-meta">
+                <span class="swatch-name">Pending status</span>
+                <span class="swatch-hex">#7A4A00 — --amber-800</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Typography -->
+    <section id="typography" class="section">
+      <div class="section-header">
+        <h2>Typography</h2>
+        <p>Bundled Barlow Condensed for headings and big figures, paired with Source Sans 3 for body text, forms, and ledger rows.</p>
+      </div>
+
+      <div>
+        <div class="type-row">
+          <div class="type-spec">Page title — Display 36px / 700</div>
+          <div class="type-page-title">Daily operations overview</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Section heading — Display 24px / 600</div>
+          <div class="type-section">Cylinder stock ledger</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Subheading — Body 18px / 600</div>
+          <div class="type-subheading">Morning dispatch summary</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Body text — Body 16px / 400</div>
+          <div>Full and empty cylinders are tracked as separate balances derived from confirmed ledger entries.</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Table and helper — Body 15px / 400</div>
+          <div class="type-table">Delivered equals full cylinders dispatched minus full cylinders returned undelivered.</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Caption — Body 13px / 400</div>
+          <div class="type-caption">Last updated Saturday 12 December 2026 at 09:45 IST.</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Tally figure — Display 48px / 600</div>
+          <div class="type-total" style="color: var(--blue-700);">184</div>
+        </div>
+        <div class="type-row">
+          <div class="type-spec">Kiosk clock — Display 72px / 500</div>
+          <div class="type-clock">09:12</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Cylinder chips, icons, and status badges -->
+    <section id="cylinders-badges" class="section">
+      <div class="section-header">
+        <h2>Cylinder indicators, status badges and icons</h2>
+        <p>Every state carries both a word and an icon, never colour alone. Full and empty cylinders always stay visually distinct.</p>
+      </div>
+
+      <div class="stack-5">
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Cylinder state chips</h3>
+          <div class="cluster">
+            <span class="chip chip-full">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="2.5" rx="1"></rect>
+                <path d="M8 5h8v1.5H8z"></path>
+                <rect x="6.5" y="7" width="11" height="14.5" rx="3"></rect>
+              </svg>
+              Full (184)
+            </span>
+
+            <span class="chip chip-empty">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9.5 3h5"></path>
+                <path d="M12 3v3"></path>
+                <rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>
+              </svg>
+              Empty (96)
+            </span>
+
+            <span class="chip chip-damaged">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                <line x1="12" y1="9" x2="12" y2="13"></line>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+              Damaged (2)
+            </span>
+
+            <span class="chip chip-disputed">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+                <line x1="12" y1="17" x2="12.01" y2="17"></line>
+              </svg>
+              Missing or disputed (1)
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Status badges</h3>
+          <div class="cluster">
+            <span class="badge badge-confirmed">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+              Confirmed
+            </span>
+
+            <span class="badge badge-pending">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+              Pending approval
+            </span>
+
+            <span class="badge badge-error">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+              Not confirmed
+            </span>
+
+            <span class="badge badge-info">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="16" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12.01" y2="8"></line>
+              </svg>
+              Prototype
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Inline SVG icon set (24px grid, 1.75px stroke)</h3>
+          <div class="icon-gallery">
+            <div class="icon-sample">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path>
+                <path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path>
+                <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path>
+                <path d="M2 12a10 10 0 0 1 18-6"></path>
+                <path d="M2 16h.01"></path>
+                <path d="M21.8 16c.2-2 .131-5.354 0-6"></path>
+                <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"></path>
+                <path d="M8.65 22c.21-.66.45-1.32.57-2"></path>
+                <path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path>
+              </svg>
+              Fingerprint
+            </div>
+            <div class="icon-sample">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+              </svg>
+              Staff
+            </div>
+            <div class="icon-sample">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="1" y="3" width="15" height="13"></rect>
+                <polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon>
+                <circle cx="5.5" cy="18.5" r="2.5"></circle>
+                <circle cx="18.5" cy="18.5" r="2.5"></circle>
+              </svg>
+              Delivery trips
+            </div>
+            <div class="icon-sample">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              Search
+            </div>
+            <div class="icon-sample">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 11l3 3L22 4"></path>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+              </svg>
+              Corrections
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Buttons -->
+    <section id="buttons" class="section">
+      <div class="section-header">
+        <h2>Buttons</h2>
+        <p>One filled primary blue button per section. Red fill is reserved strictly for the final confirm inside a destructive dialog.</p>
+      </div>
+
+      <div class="stack-4">
+        <div class="cluster">
+          <button type="button" class="btn btn-primary">Save dispatch</button>
+          <button type="button" class="btn btn-secondary">Edit quantities</button>
+          <button type="button" class="btn btn-quiet">View trip history</button>
+          <button type="button" class="btn btn-danger">Reject request</button>
+        </div>
+
+        <div class="cluster">
+          <button type="button" class="btn btn-primary btn-godown">Godown primary action (56 px)</button>
+          <button type="button" class="btn btn-danger-confirm">Deactivate account (dialog confirm only)</button>
+        </div>
+
+        <div>
+          <button type="button" class="btn btn-primary" disabled>Confirm with fingerprint</button>
+          <p class="btn-group-hint">Select a delivery agent and enter at least 1 cylinder before confirming.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Form fields -->
+    <section id="forms" class="section">
+      <div class="section-header">
+        <h2>Form fields</h2>
+        <p>Sentence-case labels above fields, optional fields marked "(optional)", and clear error guidance.</p>
+      </div>
+
+      <form class="form-stack" onsubmit="return false;">
+        <div class="field">
+          <label class="field-label" for="demo-staff-name">Employee full name</label>
+          <input id="demo-staff-name" class="field-control" type="text" placeholder="Enter full name">
+          <span class="field-help">Shown on attendance logs and trip receipts.</span>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="demo-role">Role</label>
+          <select id="demo-role" class="field-control">
+            <option value="">Choose a role</option>
+            <option value="delivery" selected>Delivery staff</option>
+            <option value="godown">Godown staff</option>
+            <option value="driver">Driver</option>
+            <option value="office">Office staff</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="demo-notes">Remarks <span class="field-optional">(optional)</span></label>
+          <textarea id="demo-notes" class="field-control" placeholder="Add any note for this trip or stock count"></textarea>
+        </div>
+
+        <div class="field field-error">
+          <label class="field-label" for="demo-count">Full cylinders returned undelivered</label>
+          <input id="demo-count" class="field-control" type="number" value="8" aria-invalid="true" aria-describedby="demo-count-err">
+          <span id="demo-count-err" class="field-error-msg">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            Cannot exceed 6 cylinders dispatched on trip T-0412. Enter 6 or fewer.
+          </span>
+        </div>
+      </form>
+    </section>
+
+    <!-- 6. Godown controls -->
+    <section id="godown-controls" class="section">
+      <div class="section-header">
+        <h2>Godown controls</h2>
+        <p>Large 56 px touch targets for phone use. Full and empty cylinder quantities are always separated.</p>
+      </div>
+
+      <div class="demo-columns">
+        <div class="stack-4">
+          <div class="stepper-block">
+            <div class="stepper-header">
+              <span class="chip chip-full">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="2.5" rx="1"></rect>
+                  <path d="M8 5h8v1.5H8z"></path>
+                  <rect x="6.5" y="7" width="11" height="14.5" rx="3"></rect>
+                </svg>
+                Full
+              </span>
+              <label class="field-label" for="stepper-full">Full cylinders out</label>
+            </div>
+            <div class="stepper">
+              <button type="button" class="btn btn-secondary stepper-btn" data-stepper-dec="stepper-full" aria-label="Decrease full cylinders">−</button>
+              <input id="stepper-full" class="stepper-input" type="number" min="0" value="6">
+              <button type="button" class="btn btn-secondary stepper-btn" data-stepper-inc="stepper-full" aria-label="Increase full cylinders">+</button>
+            </div>
+          </div>
+
+          <div class="stepper-block">
+            <div class="stepper-header">
+              <span class="chip chip-empty">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.5 3h5"></path>
+                  <path d="M12 3v3"></path>
+                  <rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>
+                </svg>
+                Empty
+              </span>
+              <label class="field-label" for="stepper-empty">Empty cylinders returned</label>
+            </div>
+            <div class="stepper">
+              <button type="button" class="btn btn-secondary stepper-btn" data-stepper-dec="stepper-empty" aria-label="Decrease empty cylinders">−</button>
+              <input id="stepper-empty" class="stepper-input" type="number" min="0" value="4">
+              <button type="button" class="btn btn-secondary stepper-btn" data-stepper-inc="stepper-empty" aria-label="Increase empty cylinders">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Agent picker</h3>
+          <div class="agent-picker" role="region" aria-label="Delivery agent picker">
+            <div class="agent-picker-search">
+              <label class="sr-only" for="agent-filter">Search delivery agent</label>
+              <input id="agent-filter" class="field-control" type="search" placeholder="Search delivery agent by name">
+            </div>
+            <ul id="agent-picker-list" class="agent-picker-list">
+              <li class="agent-picker-item">
+                <button type="button" class="agent-picker-btn is-selected" data-agent="Ramesh Kumar">
+                  <span>Ramesh Kumar</span>
+                  <span class="agent-picker-meta">1 open trip today</span>
+                </button>
+              </li>
+              <li class="agent-picker-item">
+                <button type="button" class="agent-picker-btn" data-agent="Suresh Babu">
+                  <span>Suresh Babu</span>
+                  <span class="agent-picker-meta">0 open trips today</span>
+                </button>
+              </li>
+              <li class="agent-picker-item">
+                <button type="button" class="agent-picker-btn" data-agent="Venkatesh Rao">
+                  <span>Venkatesh Rao</span>
+                  <span class="agent-picker-meta">2 open trips today</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Tally strip and Ledger table -->
+    <section id="tally-ledger" class="section">
+      <div class="section-header">
+        <h2>Tally strip and ledger table</h2>
+        <p>Tally strips replace rows of dashboard cards. Ledger tables use pale blue ruling lines and a double red margin on the first column.</p>
+      </div>
+
+      <div class="stack-5">
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Tally strip (normal vs shortfall)</h3>
+          <div class="stack-4">
+            <div class="tally" role="region" aria-label="Daily stock tally">
+              <div class="tally-item">
+                <div class="tally-figure tally-figure-full tabular-nums">184</div>
+                <div class="tally-label">
+                  <span class="chip chip-full">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <rect x="9" y="2" width="6" height="2.5" rx="1"></rect>
+                      <path d="M8 5h8v1.5H8z"></path>
+                      <rect x="6.5" y="7" width="11" height="14.5" rx="3"></rect>
+                    </svg>
+                    Full
+                  </span>
+                  <span>Full cylinders</span>
+                </div>
+              </div>
+              <div class="tally-item">
+                <div class="tally-figure tabular-nums">96</div>
+                <div class="tally-label">
+                  <span class="chip chip-empty">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M9.5 3h5"></path>
+                      <path d="M12 3v3"></path>
+                      <rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>
+                    </svg>
+                    Empty
+                  </span>
+                  <span>Empty cylinders</span>
+                </div>
+              </div>
+              <div class="tally-item">
+                <div class="tally-figure tabular-nums">142</div>
+                <div class="tally-label">Delivered today</div>
+              </div>
+              <div class="tally-item">
+                <div class="tally-figure tally-figure-alert tabular-nums">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                  </svg>
+                  -5
+                </div>
+                <div class="tally-label">Expected shortfall</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ledger-wrap">
+          <table class="ledger ledger-responsive">
+            <caption class="ledger-caption">Trips today (ledger table)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Trip ID</th>
+                <th scope="col">Delivery agent</th>
+                <th scope="col" class="num">Full out</th>
+                <th scope="col" class="num">Full back</th>
+                <th scope="col" class="num">Delivered</th>
+                <th scope="col" class="num">Empties back</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>T-0412</td>
+                <td data-label="Delivery agent">Ramesh Kumar</td>
+                <td data-label="Full out" class="num">6</td>
+                <td data-label="Full back" class="num">2</td>
+                <td data-label="Delivered" class="num">4</td>
+                <td data-label="Empties back" class="num">4</td>
+                <td data-label="Status">
+                  <span class="badge badge-confirmed">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    Confirmed
+                  </span>
+                </td>
+              </tr>
+              <tr class="is-selected">
+                <td>T-0413</td>
+                <td data-label="Delivery agent">Suresh Babu</td>
+                <td data-label="Full out" class="num">5</td>
+                <td data-label="Full back" class="num">—</td>
+                <td data-label="Delivered" class="num">—</td>
+                <td data-label="Empties back" class="num">—</td>
+                <td data-label="Status">
+                  <span class="badge badge-pending">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                    Open trip
+                  </span>
+                </td>
+              </tr>
+              <tr>
+                <td>T-0414</td>
+                <td data-label="Delivery agent">Venkatesh Rao</td>
+                <td data-label="Full out" class="num">8</td>
+                <td data-label="Full back" class="num">1</td>
+                <td data-label="Delivered" class="num">7</td>
+                <td data-label="Empties back" class="num">
+                  <span class="num-short">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                      <line x1="12" y1="9" x2="12" y2="13"></line>
+                      <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                    </svg>
+                    -1 short (6)
+                  </span>
+                </td>
+                <td data-label="Status">
+                  <span class="badge badge-error">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                    Discrepancy
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr class="total">
+                <td>Total</td>
+                <td data-label="Delivery agent">3 trips</td>
+                <td data-label="Full out" class="num"><span class="figure">19</span></td>
+                <td data-label="Full back" class="num"><span class="figure">3</span></td>
+                <td data-label="Delivered" class="num"><span class="figure">11</span></td>
+                <td data-label="Empties back" class="num"><span class="figure">10</span></td>
+                <td data-label="Status">1 discrepancy</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7b. Panels -->
+    <section id="panels" class="section">
+      <div class="section-header">
+        <h2>Panels</h2>
+        <p>Panels use a 1 px border and no shadow. Avoid rows of identical shadowed cards; use the tally strip for figures.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel stack-2">
+          <h3>White paper panel</h3>
+          <p class="type-table muted">Used for focused forms, login, and single-record details on white.</p>
+        </div>
+        <div class="panel panel-tint stack-2">
+          <h3>Tinted panel</h3>
+          <p class="type-table muted">Used for quiet supporting context, filter groups, and summary metadata.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Alerts, toasts, and dialogs -->
+    <section id="alerts-dialogs" class="section">
+      <div class="section-header">
+        <h2>Alerts, toasts and dialogs</h2>
+        <p>Dialogs and toasts carry the only elevation shadow in the system.</p>
+      </div>
+
+      <div class="stack-4">
+        <div class="alert alert-info">
+          <div class="alert-body">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+            <span>Opening stock for Saturday 12 December is derived from yesterday's closing ledger balance.</span>
+          </div>
+        </div>
+
+        <div class="alert alert-success">
+          <div class="alert-body">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span>Dispatch confirmed for Ramesh Kumar. 6 full cylinders recorded in the stock ledger.</span>
+          </div>
+        </div>
+
+        <div class="alert alert-warning">
+          <div class="alert-body">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span>Correction request pending administrator review. Original record remains unchanged.</span>
+          </div>
+        </div>
+
+        <div class="alert alert-error">
+          <div class="alert-body">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+            <span>Return not saved. The agent has no open trip. Start a dispatch first.</span>
+          </div>
+          <button type="button" class="btn btn-secondary">Start dispatch</button>
+        </div>
+
+        <div class="demo-columns" style="margin-top: var(--space-3);">
+          <div>
+            <h3 style="margin-bottom: var(--space-3);">Toast</h3>
+            <div class="toast" role="status">
+              <span>Staff record saved.</span>
+              <button type="button" class="btn btn-quiet">Dismiss</button>
+            </div>
+          </div>
+
+          <div>
+            <h3 style="margin-bottom: var(--space-3);">Confirmation dialog</h3>
+            <div class="dialog" role="dialog" aria-labelledby="demo-dialog-title">
+              <h3 id="demo-dialog-title">Deactivate staff account?</h3>
+              <p class="type-table" style="margin-top: var(--space-2); color: var(--ink-muted);">Ramesh Kumar will no longer be able to sign in or confirm dispatches. Past trips and attendance records remain preserved.</p>
+              <div class="dialog-actions">
+                <button type="button" class="btn btn-secondary">Keep active</button>
+                <button type="button" class="btn btn-danger-confirm">Deactivate staff account</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9. Review screen & Fingerprint panel (interactive 5-state demo) -->
+    <section id="confirmation-flow" class="section">
+      <div class="section-header">
+        <h2>Review screen and fingerprint confirmation</h2>
+        <p>Every dispatch and return shows a ruled summary before scanning. Try the simulator controls below to preview all five states and the Confirmed stamp.</p>
+      </div>
+
+      <div class="stack-5">
+        <div class="review-summary">
+          <div class="review-row">
+            <span class="review-label">Delivery agent</span>
+            <span class="review-value">Ramesh Kumar</span>
+          </div>
+          <div class="review-row">
+            <span class="review-label">Movement type</span>
+            <span class="review-value">Dispatch</span>
+          </div>
+          <div class="review-row">
+            <span class="review-label">Quantity</span>
+            <span class="review-value">
+              <span class="chip chip-full">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="2.5" rx="1"></rect>
+                  <path d="M8 5h8v1.5H8z"></path>
+                  <rect x="6.5" y="7" width="11" height="14.5" rx="3"></rect>
+                </svg>
+                Full
+              </span>
+              5 cylinders out
+            </span>
+          </div>
+          <div class="review-row">
+            <span class="review-label">Time</span>
+            <span class="review-value tabular-nums">Saturday 10:41 IST</span>
+          </div>
+        </div>
+
+        <div id="fp-panel" class="fingerprint-panel" aria-live="polite">
+          <div id="fp-icon-box" class="fingerprint-icon-box">
+            <svg class="icon-lg" style="width: 32px; height: 32px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path>
+              <path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path>
+              <path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path>
+              <path d="M2 12a10 10 0 0 1 18-6"></path>
+              <path d="M2 16h.01"></path>
+              <path d="M21.8 16c.2-2 .131-5.354 0-6"></path>
+              <path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"></path>
+              <path d="M8.65 22c.21-.66.45-1.32.57-2"></path>
+              <path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path>
+            </svg>
+          </div>
+          <div id="fp-stamp" class="stamp is-hidden">
+            <span class="stamp-title">Confirmed</span>
+            <span class="stamp-time tabular-nums">10:42 IST</span>
+          </div>
+          <div id="fp-alert" class="alert alert-error is-hidden" style="width: 100%;">
+            <div class="alert-body">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+              <span id="fp-alert-text"></span>
+            </div>
+          </div>
+          <p id="fp-message" style="font-weight: 600;">Ask Ramesh Kumar to place a registered finger on the scanner.</p>
+          <div id="fp-actions" class="cluster">
+            <button type="button" class="btn btn-secondary" data-fp-state="waiting">Edit</button>
+            <button type="button" class="btn btn-primary" data-fp-state="reading">Confirm with fingerprint</button>
+          </div>
+        </div>
+
+        <div class="scanner-sim-panel proto-only" role="region" aria-label="Scanner simulator">
+          <div class="type-caption" style="color: var(--blue-700); font-weight: 600;">Scanner simulator (prototype only)</div>
+          <div class="cluster">
+            <button type="button" class="btn btn-secondary" data-fp-state="waiting">Waiting</button>
+            <button type="button" class="btn btn-secondary" data-fp-state="reading">Reading</button>
+            <button type="button" class="btn btn-secondary" data-fp-state="confirmed">Simulate success</button>
+            <button type="button" class="btn btn-secondary" data-fp-state="not-matched">Simulate failed scan</button>
+            <button type="button" class="btn btn-secondary" data-fp-state="no-connection">Simulate no connection</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 10. Correction comparison & Audit timeline -->
+    <section id="corrections-timeline" class="section">
+      <div class="section-header">
+        <h2>Correction comparison and audit timeline</h2>
+        <p>Confirmed records never change silently. Every request shows the original and requested values side by side.</p>
+      </div>
+
+      <div class="demo-columns">
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Correction comparison</h3>
+          <div class="correction-compare">
+            <div class="correction-cols">
+              <div class="correction-col correction-col-original">
+                <div class="type-caption">Original</div>
+                <div class="correction-value correction-value-struck">6 full</div>
+                <div class="type-caption" style="margin-top: var(--space-1);">Trip T-0412 — Ramesh Kumar</div>
+              </div>
+              <div class="correction-col correction-col-requested">
+                <div class="type-caption">Requested</div>
+                <div class="correction-value" style="color: var(--blue-700);">5 full</div>
+                <div class="type-caption" style="margin-top: var(--space-1);">Proposed by Godown Staff</div>
+              </div>
+            </div>
+            <div class="correction-meta">
+              <div class="type-table"><strong>Reason:</strong> Agent took 5 full cylinders at the gate; 6 was entered in error before departure.</div>
+              <div class="type-caption">Requested Saturday 12 December 2026 at 10:55 IST</div>
+              <div class="cluster">
+                <button type="button" class="btn btn-primary">Approve correction</button>
+                <button type="button" class="btn btn-danger">Reject correction</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-bottom: var(--space-3);">Audit timeline</h3>
+          <ol class="timeline">
+            <li class="timeline-item">
+              <div class="timeline-time">11:02 IST — Admin (RK)</div>
+              <div class="timeline-title">Approved correction on Trip T-0412</div>
+              <div class="timeline-detail">Full dispatched changed from 6 to 5. Stock ledger adjusted by controlled entry.</div>
+            </li>
+            <li class="timeline-item">
+              <div class="timeline-time">10:55 IST — Godown Staff (Mohan)</div>
+              <div class="timeline-title">Requested correction on Trip T-0412</div>
+              <div class="timeline-detail">Original: 6 full · Requested: 5 full.</div>
+            </li>
+            <li class="timeline-item timeline-item-rejected">
+              <div class="timeline-time">09:40 IST — Admin (RK)</div>
+              <div class="timeline-title">Rejected correction on Trip T-0409</div>
+              <div class="timeline-detail">Marked Rejected — physical count matched original dispatch of 4 full.</div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11. Empty state -->
+    <section id="empty-states" class="section">
+      <div class="section-header">
+        <h2>Empty state</h2>
+        <p>Calm outline cylinder graphic, one plain sentence, and the action that starts the work.</p>
+      </div>
+
+      <div class="empty-state">
+        <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="var(--ink-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.5 3h5"></path>
+          <path d="M12 3v3"></path>
+          <rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>
+        </svg>
+        <p>No dispatches yet today. Record the first dispatch.</p>
+        <button type="button" class="btn btn-primary">Record first dispatch</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      Internal operations system for [Dealership name], HP Gas dealer, Rajahmundry. Not an official HPCL application.
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      // Quantity steppers
+      document.querySelectorAll("[data-stepper-dec]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var input = document.getElementById(btn.getAttribute("data-stepper-dec"));
+          var val = parseInt(input.value, 10) || 0;
+          input.value = Math.max(0, val - 1);
+        });
+      });
+
+      document.querySelectorAll("[data-stepper-inc]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var input = document.getElementById(btn.getAttribute("data-stepper-inc"));
+          var val = parseInt(input.value, 10) || 0;
+          input.value = val + 1;
+        });
+      });
+
+      // Agent picker filter & selection
+      var agentFilter = document.getElementById("agent-filter");
+      var agentButtons = document.querySelectorAll(".agent-picker-btn");
+
+      if (agentFilter) {
+        agentFilter.addEventListener("input", function () {
+          var q = agentFilter.value.trim().toLowerCase();
+          agentButtons.forEach(function (btn) {
+            var name = btn.getAttribute("data-agent").toLowerCase();
+            btn.parentElement.style.display = name.indexOf(q) !== -1 ? "" : "none";
+          });
+        });
+      }
+
+      agentButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          agentButtons.forEach(function (b) { b.classList.remove("is-selected"); });
+          btn.classList.add("is-selected");
+        });
+      });
+
+      // Fingerprint panel 5-state demo
+      var fpPanel = document.getElementById("fp-panel");
+      var fpIconBox = document.getElementById("fp-icon-box");
+      var fpStamp = document.getElementById("fp-stamp");
+      var fpAlert = document.getElementById("fp-alert");
+      var fpAlertText = document.getElementById("fp-alert-text");
+      var fpMessage = document.getElementById("fp-message");
+      var fpActions = document.getElementById("fp-actions");
+
+      function setFingerprintState(state) {
+        fpPanel.classList.remove("fingerprint-reading");
+        fpIconBox.classList.remove("is-hidden");
+        fpStamp.classList.add("is-hidden");
+        fpAlert.classList.add("is-hidden");
+        fpMessage.classList.remove("is-hidden");
+        fpActions.innerHTML = "";
+
+        if (state === "waiting") {
+          fpMessage.textContent = "Ask Ramesh Kumar to place a registered finger on the scanner.";
+          fpActions.innerHTML = '<button type="button" class="btn btn-secondary" data-fp-state="waiting">Edit</button>' +
+            '<button type="button" class="btn btn-primary" data-fp-state="reading">Confirm with fingerprint</button>';
+        } else if (state === "reading") {
+          fpPanel.classList.add("fingerprint-reading");
+          fpMessage.textContent = "Reading fingerprint.";
+        } else if (state === "confirmed") {
+          fpIconBox.classList.add("is-hidden");
+          fpStamp.classList.remove("is-hidden");
+          fpMessage.textContent = "Confirmed. Dispatch saved at 10:42.";
+        } else if (state === "not-matched") {
+          fpIconBox.classList.add("is-hidden");
+          fpMessage.classList.add("is-hidden");
+          fpAlert.classList.remove("is-hidden");
+          fpAlertText.textContent = "Fingerprint not recognised. Nothing was saved. Try again or use another registered finger.";
+          fpActions.innerHTML = '<button type="button" class="btn btn-primary" data-fp-state="waiting">Try again</button>';
+        } else if (state === "no-connection") {
+          fpIconBox.classList.add("is-hidden");
+          fpMessage.classList.add("is-hidden");
+          fpAlert.classList.remove("is-hidden");
+          fpAlertText.textContent = "Not confirmed. The scanner lost its connection. Nothing was saved.";
+          fpActions.innerHTML = '<button type="button" class="btn btn-secondary" data-fp-state="waiting">Cancel dispatch</button>' +
+            '<button type="button" class="btn btn-primary" data-fp-state="reading">Try again</button>';
+        }
+      }
+
+      document.addEventListener("click", function (event) {
+        var target = event.target.closest("[data-fp-state]");
+        if (target) {
+          setFingerprintState(target.getAttribute("data-fp-state"));
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

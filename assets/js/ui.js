@@ -1,0 +1,449 @@
+/* ==========================================================================
+   Shared UI Helpers (Navigation shell, prototype strip, toasts, dialogs, IST)
+   ========================================================================== */
+
+(function () {
+  var ICONS = {
+    dashboard:
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>',
+    staff:
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>',
+    "audit-log":
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>',
+    info:
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>',
+    menu:
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>',
+    lock:
+      '<svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="var(--red-700)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>',
+    check:
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+    cross:
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+  };
+
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatIstTimestamp(isoString) {
+    if (!isoString) return "—";
+    var date = new Date(isoString);
+    if (isNaN(date.getTime())) return String(isoString);
+    try {
+      return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).format(date) + " IST";
+    } catch (err) {
+      return String(isoString);
+    }
+  }
+
+  function formatTodayIst() {
+    try {
+      return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      }).format(new Date());
+    } catch (err) {
+      return "Today (IST)";
+    }
+  }
+
+  function ensureToastRegion() {
+    var region = document.getElementById("hpg-toast-region");
+    if (!region) {
+      region = document.createElement("div");
+      region.id = "hpg-toast-region";
+      region.className = "toast-region";
+      region.setAttribute("aria-live", "polite");
+      document.body.appendChild(region);
+    }
+    return region;
+  }
+
+  function showToast(message, isError) {
+    var region = ensureToastRegion();
+    var toast = document.createElement("div");
+    toast.className = isError ? "toast toast-error" : "toast";
+    toast.setAttribute("role", "status");
+
+    var text = document.createElement("span");
+    text.textContent = message;
+
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-quiet";
+    closeBtn.textContent = "Dismiss";
+    closeBtn.addEventListener("click", function () {
+      if (toast.parentNode) toast.parentNode.removeChild(toast);
+    });
+
+    toast.appendChild(text);
+    toast.appendChild(closeBtn);
+    region.appendChild(toast);
+
+    if (!isError) {
+      window.setTimeout(function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 5000);
+    }
+  }
+
+  function showConfirmDialog(options) {
+    var backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop";
+
+    var dialog = document.createElement("div");
+    dialog.className = "dialog";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "hpg-dialog-title");
+
+    var confirmClass = options.isDanger ? "btn btn-danger-confirm" : "btn btn-primary";
+
+    dialog.innerHTML =
+      '<h2 id="hpg-dialog-title" class="type-subheading">' + escapeHtml(options.title) + "</h2>" +
+      '<p class="type-table muted" style="margin-top: var(--space-2);">' + escapeHtml(options.message) + "</p>" +
+      '<div class="dialog-actions">' +
+      '<button type="button" class="btn btn-secondary" data-dialog-cancel>' + escapeHtml(options.cancelLabel || "Cancel") + "</button>" +
+      '<button type="button" class="' + confirmClass + '" data-dialog-confirm>' + escapeHtml(options.confirmLabel || "Confirm") + "</button>" +
+      "</div>";
+
+    backdrop.appendChild(dialog);
+    document.body.appendChild(backdrop);
+
+    var cancelBtn = dialog.querySelector("[data-dialog-cancel]");
+    var confirmBtn = dialog.querySelector("[data-dialog-confirm]");
+    cancelBtn.focus();
+
+    function close() {
+      if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+    }
+
+    cancelBtn.addEventListener("click", close);
+    backdrop.addEventListener("click", function (event) {
+      if (event.target === backdrop) close();
+    });
+    confirmBtn.addEventListener("click", function () {
+      close();
+      if (typeof options.onConfirm === "function") options.onConfirm();
+    });
+  }
+
+  function renderPrototypeStrip(isAdmin, onReset) {
+    var root = document.getElementById("app-proto-strip");
+    if (!root) return;
+
+    if (window.HPG_API.isServerMode()) {
+      root.innerHTML = "";
+      return;
+    }
+
+    var resetMarkup = isAdmin
+      ? '<button type="button" id="hpg-reset-data-btn" class="btn btn-quiet">Reset sample data</button>'
+      : "";
+
+    root.innerHTML =
+      '<div class="proto-strip proto-only" role="region" aria-label="Prototype notice">' +
+      '<div class="proto-strip-inner">' +
+      '<div class="proto-strip-msg">' +
+      ICONS.info +
+      "<span>Prototype. Data is sample data saved in this browser, and fingerprint scans are simulated.</span>" +
+      "</div>" +
+      '<div class="cluster">' +
+      resetMarkup +
+      '<a class="btn btn-quiet" href="../index.html">Phase launcher</a>' +
+      "</div>" +
+      "</div>" +
+      "</div>";
+
+    if (isAdmin) {
+      var resetBtn = document.getElementById("hpg-reset-data-btn");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", function () {
+          showConfirmDialog({
+            title: "Reset sample data?",
+            message: "This restores the starting sample staff accounts and audit log in this browser.",
+            cancelLabel: "Keep current data",
+            confirmLabel: "Reset sample data",
+            isDanger: false,
+            onConfirm: function () {
+              window.HPG_API.resetSampleData().then(function () {
+                showToast("Sample data restored.", false);
+                if (typeof onReset === "function") {
+                  onReset();
+                } else {
+                  window.location.reload();
+                }
+              });
+            }
+          });
+        });
+      }
+    }
+  }
+
+  function renderFooter() {
+    var root = document.getElementById("app-footer");
+    if (!root) return;
+    var dealership = window.HPG_API.getDealership();
+    root.innerHTML =
+      '<footer class="site-footer">' +
+      '<div class="site-footer-inner">' +
+      "Internal operations system for " +
+      escapeHtml(dealership.name) +
+      ", HP Gas dealer, " +
+      escapeHtml(dealership.city) +
+      ". Not an official HPCL application." +
+      "</div>" +
+      "</footer>";
+  }
+
+  function renderNoAccess(container, pageTitle, context) {
+    var roleLabel = window.HPG_AUTH.getRoleLabel(context.effectiveRole);
+    container.innerHTML =
+      '<div class="page-header">' +
+      "<div>" +
+      "<h1>" + escapeHtml(pageTitle) + "</h1>" +
+      '<p class="page-subtitle">Restricted page</p>' +
+      "</div>" +
+      "</div>" +
+      '<div class="panel no-access-panel stack-4" role="region" aria-label="Access denied">' +
+      '<div class="cluster">' +
+      ICONS.lock +
+      "<div>" +
+      '<h2 class="type-section">No access</h2>' +
+      '<p class="type-table muted" style="margin-top: var(--space-1);">Signed in role: ' + escapeHtml(roleLabel) + "</p>" +
+      "</div>" +
+      "</div>" +
+      "<p>You do not have permission to open this page under the " +
+      escapeHtml(roleLabel) +
+      " role. Only an Administrator can view staff accounts and the audit log.</p>" +
+      '<div class="cluster">' +
+      '<a class="btn btn-primary" href="dashboard.html">Go to daily overview</a>' +
+      '<a class="btn btn-secondary" href="login.html">Switch account on login page</a>' +
+      "</div>" +
+      "</div>";
+  }
+
+  function renderSignedOut(container, pageTitle) {
+    container.innerHTML =
+      '<div class="page-header">' +
+      "<div>" +
+      "<h1>" + escapeHtml(pageTitle) + "</h1>" +
+      '<p class="page-subtitle">Sign in required</p>' +
+      "</div>" +
+      "</div>" +
+      '<div class="panel no-access-panel stack-4">' +
+      "<h2>You are signed out</h2>" +
+      "<p>Sign in with a dealership account to view operational pages.</p>" +
+      '<div class="cluster">' +
+      '<a class="btn btn-primary" href="login.html">Go to sign in</a>' +
+      "</div>" +
+      "</div>";
+  }
+
+  function initShell(options) {
+    var pageKey = options.pageKey;
+    var pageTitle = options.pageTitle || "Operations";
+    var serverMode = window.HPG_API.isServerMode();
+
+    return window.HPG_AUTH.getActiveContext().then(function (context) {
+      var dealership = window.HPG_API.getDealership();
+      var isAdmin = context.isSignedIn && context.effectiveRole === "admin";
+
+      renderPrototypeStrip(isAdmin, function () {
+        window.location.reload();
+      });
+
+      var brandRoot = document.getElementById("app-brand-rule");
+      if (brandRoot) {
+        brandRoot.innerHTML =
+          '<div class="brand-rule" aria-hidden="true">' +
+          '<div class="brand-rule-blue"></div>' +
+          '<div class="brand-rule-red"></div>' +
+          "</div>";
+      }
+
+      var topbarRoot = document.getElementById("app-topbar");
+      if (topbarRoot) {
+        var roleSwitcherMarkup = "";
+        if (!serverMode) {
+          var roleOptions = ["admin", "office", "godown", "delivery", "driver"]
+            .map(function (key) {
+              var selected = context.effectiveRole === key ? " selected" : "";
+              return (
+                '<option value="' +
+                key +
+                '"' +
+                selected +
+                ">" +
+                escapeHtml(window.HPG_AUTH.getRoleLabel(key)) +
+                "</option>"
+              );
+            })
+            .join("");
+
+          roleSwitcherMarkup =
+            '<div class="cluster proto-only" style="padding: 4px 10px;">' +
+            '<label class="type-caption" for="hpg-role-switcher" style="color: var(--blue-700); font-weight: 600;">Viewing as</label>' +
+            '<select id="hpg-role-switcher" class="field-control field-control-compact">' +
+            roleOptions +
+            "</select>" +
+            "</div>";
+        }
+
+        var userSummary = context.isSignedIn
+          ? '<span class="type-table"><strong>' +
+            escapeHtml(context.effectiveUser.initials) +
+            "</strong> (" +
+            escapeHtml(context.effectiveUser.name) +
+            ")</span>" +
+            '<button type="button" id="hpg-signout-btn" class="btn btn-quiet">Sign out</button>'
+          : '<a class="btn btn-secondary" href="login.html">Sign in</a>';
+
+        var menuButton = context.isSignedIn
+          ? '<button type="button" id="hpg-mobile-menu-btn" class="mobile-menu-btn" aria-label="Open navigation menu" aria-expanded="false">' +
+            ICONS.menu +
+            "</button>"
+          : "";
+
+        topbarRoot.innerHTML =
+          '<header class="topbar">' +
+          '<div class="topbar-inner">' +
+          '<div class="topbar-brand">' +
+          menuButton +
+          '<a class="dealership-name" href="dashboard.html">' +
+          escapeHtml(dealership.name) +
+          "</a>" +
+          "</div>" +
+          '<div class="topbar-actions">' +
+          roleSwitcherMarkup +
+          userSummary +
+          "</div>" +
+          "</div>" +
+          "</header>";
+
+        var switcher = document.getElementById("hpg-role-switcher");
+        if (switcher) {
+          switcher.addEventListener("change", function () {
+            window.HPG_AUTH.switchRolePreview(switcher.value).then(function () {
+              window.location.reload();
+            });
+          });
+        }
+
+        var signOutBtn = document.getElementById("hpg-signout-btn");
+        if (signOutBtn) {
+          signOutBtn.addEventListener("click", function () {
+            window.HPG_AUTH.signOut().then(function () {
+              window.location.href = "login.html";
+            });
+          });
+        }
+      }
+
+      var sidebarRoot = document.getElementById("app-sidebar");
+      var backdropRoot = document.getElementById("app-sidebar-backdrop");
+      if (sidebarRoot) {
+        if (!context.isSignedIn) {
+          sidebarRoot.classList.add("is-hidden");
+        } else {
+          var items = window.HPG_AUTH.getMenuItemsForRole(context.effectiveRole);
+          var linksHtml = items
+            .map(function (item) {
+              var activeClass = item.pageKey === pageKey ? " is-active" : "";
+              var ariaCurrent = item.pageKey === pageKey ? ' aria-current="page"' : "";
+              return (
+                '<li><a class="sidebar-link' +
+                activeClass +
+                '" href="' +
+                escapeHtml(item.href) +
+                '"' +
+                ariaCurrent +
+                ">" +
+                (ICONS[item.pageKey] || "") +
+                '<span class="sidebar-label">' +
+                escapeHtml(item.label) +
+                "</span></a></li>"
+              );
+            })
+            .join("");
+
+          sidebarRoot.innerHTML =
+            '<nav aria-label="Main navigation">' +
+            '<ul class="sidebar-nav">' +
+            linksHtml +
+            "</ul>" +
+            "</nav>";
+
+          var mobileBtn = document.getElementById("hpg-mobile-menu-btn");
+          if (mobileBtn) {
+            var closeMenu = function () {
+              sidebarRoot.classList.remove("is-open");
+              if (backdropRoot) backdropRoot.classList.remove("is-open");
+              mobileBtn.setAttribute("aria-expanded", "false");
+            };
+
+            mobileBtn.addEventListener("click", function () {
+              var opening = !sidebarRoot.classList.contains("is-open");
+              if (opening) {
+                sidebarRoot.classList.add("is-open");
+                if (backdropRoot) backdropRoot.classList.add("is-open");
+                mobileBtn.setAttribute("aria-expanded", "true");
+              } else {
+                closeMenu();
+              }
+            });
+
+            if (backdropRoot) {
+              backdropRoot.addEventListener("click", closeMenu);
+            }
+          }
+        }
+      }
+
+      renderFooter();
+
+      var pageBody = document.getElementById("app-page-content");
+      if (!context.isSignedIn) {
+        if (pageBody) renderSignedOut(pageBody, pageTitle);
+        return { allowed: false, context: context };
+      }
+
+      if (!window.HPG_AUTH.canAccessPage(context.effectiveRole, pageKey)) {
+        if (pageBody) renderNoAccess(pageBody, pageTitle, context);
+        return { allowed: false, context: context };
+      }
+
+      return { allowed: true, context: context };
+    });
+  }
+
+  window.HPG_UI = {
+    ICONS: ICONS,
+    escapeHtml: escapeHtml,
+    formatIstTimestamp: formatIstTimestamp,
+    formatTodayIst: formatTodayIst,
+    showToast: showToast,
+    showConfirmDialog: showConfirmDialog,
+    renderPrototypeStrip: renderPrototypeStrip,
+    renderFooter: renderFooter,
+    initShell: initShell
+  };
+})();

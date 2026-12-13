@@ -1,0 +1,119 @@
+/* ==========================================================================
+   HP Gas Dealership Operations System — Design Tokens
+   Source of truth: DESIGN.md (v1.0)
+   ========================================================================== */
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../fonts/barlow-condensed-700.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../fonts/source-sans-3-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../fonts/source-sans-3-600.woff2") format("woff2");
+}
+
+:root {
+  /* paper and ink */
+  --paper: #FFFFFF;
+  --paper-tint: #F6F8FB;
+  --ink: #101B2E;
+  --ink-muted: #4B5B73;
+  --ink-faint: #66758C;
+
+  /* blue */
+  --blue-50: #EEF4FC;
+  --blue-100: #D9E6F8;
+  --blue-500: #1B63C6;
+  --blue-600: #0A4DA2;
+  --blue-700: #083E83;
+  --blue-800: #062F65;
+
+  /* red */
+  --red-50: #FDEDEE;
+  --red-100: #F8D2D4;
+  --red-600: #D3262E;
+  --red-700: #B01E25;
+  --margin-red: #E5787E;
+
+  /* lines */
+  --rule: #CFDDF2;
+  --border: #D9E1EC;
+  --border-input: #7C8CA5;
+
+  /* status (badges and alerts only) */
+  --green-50: #E6F4EA;
+  --green-700: #1B6E37;
+  --amber-50: #FFF4D6;
+  --amber-300: #F2C14E;
+  --amber-800: #7A4A00;
+
+  /* type */
+  --font-display: "Barlow Condensed", "Arial Narrow", "Noto Sans Telugu", sans-serif;
+  --font-body: "Source Sans 3", "Noto Sans Telugu", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+
+  /* shape and depth */
+  --radius-chip: 6px;
+  --radius-control: 10px;
+  --radius-panel: 14px;
+  --shadow-pop: 0 8px 24px rgba(16, 27, 46, 0.14);
+
+  /* motion */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --t-fast: 120ms;
+  --t-base: 180ms;
+
+  /* layout */
+  --content-max: 1200px;
+  --sidebar-width: 240px;
+}
+
+/* Breakpoints (media queries cannot use variables):
+   phone up to 639px, tablet 640px to 1023px, desktop 1024px and up */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

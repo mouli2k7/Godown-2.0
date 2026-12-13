@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audit log — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var ACTION_LABELS = {
+        staff_created: "Staff account added",
+        staff_updated: "Staff record edited",
+        role_changed: "Role changed",
+        staff_deactivated: "Staff deactivated",
+        staff_reactivated: "Staff reactivated",
+        system_initialized: "System initialized"
+      };
+
+      window.HPG_UI.initShell({
+        pageKey: "audit-log",
+        pageTitle: "Audit log"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Audit log</h1>" +
+          '<p class="page-subtitle">Append-only record of administrative actions, showing who acted, when, and old vs. new values.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-secondary" href="staff.html">Back to staff accounts</a>' +
+          "</div>" +
+          "</div>" +
+          '<section class="section" aria-labelledby="audit-list-heading">' +
+          '<div class="filter-bar">' +
+          '<div class="field">' +
+          '<label class="field-label" for="audit-search">Search entries</label>' +
+          '<input id="audit-search" class="field-control" type="search" placeholder="Search by actor, entity, or change">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="audit-action-filter">Filter by action</label>' +
+          '<select id="audit-action-filter" class="field-control">' +
+          '<option value="all">All actions</option>' +
+          '<option value="staff_created">Staff account added</option>' +
+          '<option value="staff_updated">Staff record edited</option>' +
+          '<option value="role_changed">Role changed</option>' +
+          '<option value="staff_deactivated">Staff deactivated</option>' +
+          '<option value="staff_reactivated">Staff reactivated</option>' +
+          '<option value="system_initialized">System initialized</option>' +
+          "</select>" +
+          "</div>" +
+          "</div>" +
+          '<div id="audit-table-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var searchInput = document.getElementById("audit-search");
+        var actionFilter = document.getElementById("audit-action-filter");
+        var tableWrap = document.getElementById("audit-table-wrap");
+
+        function renderTable() {
+          window.HPG_API.getAuditLog().then(function (entries) {
+            var q = searchInput.value.trim().toLowerCase();
+            var aFilter = actionFilter.value;
+
+            var filtered = entries.filter(function (entry) {
+              if (aFilter !== "all" && entry.action !== aFilter) return false;
+              if (q) {
+                var actorText = entry.actor || entry.actorName || "";
+                var entityText = entry.entity || entry.targetId || "";
+                var hay = (
+                  entry.id + " " +
+                  actorText + " " +
+                  entityText + " " +
+                  entry.oldValue + " " +
+                  entry.newValue + " " +
+                  entry.summary
+                ).toLowerCase();
+                if (hay.indexOf(q) === -1) return false;
+              }
+              return true;
+            });
+
+            if (filtered.length === 0) {
+              tableWrap.innerHTML =
+                '<div class="empty-state">' +
+                "<p>No audit log entries match the current filters.</p>" +
+                '<button type="button" id="clear-audit-filters" class="btn btn-secondary">Clear filters</button>' +
+                "</div>";
+              document.getElementById("clear-audit-filters").addEventListener("click", function () {
+                searchInput.value = "";
+                actionFilter.value = "all";
+                renderTable();
+              });
+              return;
+            }
+
+            var rowsHtml = filtered
+              .map(function (entry) {
+                var actionText = ACTION_LABELS[entry.action] || entry.action;
+                var badgeClass = entry.action === "staff_deactivated" ? "badge badge-error" : "badge badge-info";
+                var actorName = entry.actorName || entry.actor || "System";
+                var entityId = entry.entity || entry.targetId || "—";
+
+                return (
+                  "<tr>" +
+                  "<td>" + esc(entry.id) + "</td>" +
+                  '<td data-label="Date and time" class="tabular-nums">' + esc(window.HPG_UI.formatIstTimestamp(entry.timestamp || entry.time)) + "</td>" +
+                  '<td data-label="Changed by"><strong>' + esc(actorName) + '</strong><div class="type-caption">' + esc(window.HPG_AUTH.getRoleLabel(entry.actorRole)) + "</div></td>" +
+                  '<td data-label="Action"><span class="' + badgeClass + '">' + esc(actionText) + "</span></td>" +
+                  '<td data-label="Target">' + esc(entityId) + "</td>" +
+                  '<td data-label="Old value">' + esc(entry.oldValue) + "</td>" +
+                  '<td data-label="New value">' + esc(entry.newValue) + "</td>" +
+                  '<td data-label="Summary">' + esc(entry.summary) + "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            tableWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              '<caption id="audit-list-heading" class="ledger-caption">Administrative audit entries (' + filtered.length + ")</caption>" +
+              "<thead>" +
+              "<tr>" +
+              '<th scope="col">Entry ID</th>' +
+              '<th scope="col">Date and time</th>' +
+              '<th scope="col">Changed by</th>' +
+              '<th scope="col">Action</th>' +
+              '<th scope="col">Target</th>' +
+              '<th scope="col">Old value</th>' +
+              '<th scope="col">New value</th>' +
+              '<th scope="col">Summary</th>' +
+              "</tr>" +
+              "</thead>" +
+              "<tbody>" +
+              rowsHtml +
+              "</tbody>" +
+              "</table>";
+          });
+        }
+
+        searchInput.addEventListener("input", renderTable);
+        actionFilter.addEventListener("change", renderTable);
+
+        renderTable();
+      });
+    })();
+  </script>
+</body>
+</html>

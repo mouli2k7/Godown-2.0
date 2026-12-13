@@ -1,0 +1,256 @@
+const express = require("express");
+const bcrypt = require("bcryptjs");
+const { requireRole } = require("../middleware/auth");
+const { isValidRole, getRoleLabel } = require("../permissions");
+const { insertAuditLog } = require("../services/auditService");
+const { deleteUserSessions } = require("../services/sessionService");
+const { toSafeUser } = require("./auth");
+
+const BCRYPT_ROUNDS = 10;
+
+async function generateNextEmployeeCode(client) {
+  const result = await client.query("SELECT employee_code FROM users");
+  let maxNum = 0;
+  for (const row of result.rows) {
+    const match = /^EMP-(\d+)$/.exec(row.employee_code || "");
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num > maxNum) maxNum = num;
+    }
+  }
+  return `EMP-${String(maxNum + 1).padStart(3, "0")}`;
+}
+
+async function findUserByParam(client, idParam) {
+  const raw = String(idParam || "").trim();
+  if (/^\d+$/.test(raw)) {
+    const byId = await client.query(
+      "SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE id = $1",
+      [Number(raw)]
+    );
+    if (byId.rows.length > 0) return byId.rows[0];
+  }
+  const byCode = await client.query(
+    "SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE LOWER(employee_code) = LOWER($1)",
+    [raw]
+  );
+  return byCode.rows[0] || null;
+}
+
+function createUsersRouter({ pool }) {
+  const router = express.Router();
+
+  router.use(requireRole("admin"));
+
+  router.get("/", async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        `SELECT id, employee_code, name, username, role, phone, active, created_at
+         FROM users
+         ORDER BY id ASC`
+      );
+      return res.json({ employees: result.rows.map(toSafeUser) });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/", async (req, res, next) => {
+    const name = String(req.body.name || "").trim();
+    const username = String(req.body.username || "").trim().toLowerCase();
+    const password = String(req.body.password || "");
+    const role = String(req.body.role || "").trim();
+    const phone = String(req.body.phone || "").trim();
+    const active = req.body.active !== false;
+
+    if (!name) {
+      return res.status(400).json({ error: "Enter the employee full name." });
+    }
+    if (!username || username.length < 3 || /\s/.test(username)) {
+      return res.status(400).json({ error: "Enter a username (at least 3 characters, no spaces)." });
+    }
+    if (!password || password.length < 6) {
+      return res.status(400).json({ error: "Enter an initial password of at least 6 characters." });
+    }
+    if (!isValidRole(role)) {
+      return res.status(400).json({ error: "Select a valid role." });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const existing = await client.query(
+        "SELECT id FROM users WHERE LOWER(username) = LOWER($1)",
+        [username]
+      );
+      if (existing.rows.length > 0) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ error: "That username is already in use." });
+      }
+
+      const employeeCode = await generateNextEmployeeCode(client);
+      const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+
+      const inserted = await client.query(
+        `INSERT INTO users (employee_code, name, username, password_hash, role, phone, active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, employee_code, name, username, role, phone, active, created_at`,
+        [employeeCode, name, username, passwordHash, role, phone, active]
+      );
+
+      const created = inserted.rows[0];
+
+      await insertAuditLog(client, {
+        actor: req.user,
+        action: "staff_created",
+        entity: created.employee_code,
+        oldValue: "None",
+        newValue: `${created.name} (${created.username}, ${getRoleLabel(created.role)})`,
+        summary: `Added staff account ${created.employee_code} for ${created.name}.`
+      });
+
+      await client.query("COMMIT");
+      return res.status(201).json({ employee: toSafeUser(created) });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      return next(err);
+    } finally {
+      client.release();
+    }
+  });
+
+  async function handleUpdate(req, res, next) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const current = await findUserByParam(client, req.params.id);
+      if (!current) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ error: "Staff record was not found." });
+      }
+
+      const nextName = req.body.name !== undefined ? String(req.body.name).trim() : current.name;
+      const nextUsername = req.body.username !== undefined
+        ? String(req.body.username).trim().toLowerCase()
+        : current.username;
+      const nextRole = req.body.role !== undefined ? String(req.body.role).trim() : current.role;
+      const nextPhone = req.body.phone !== undefined ? String(req.body.phone).trim() : (current.phone || "");
+      const nextActive = typeof req.body.active === "boolean" ? req.body.active : current.active;
+      const nextPassword = req.body.password !== undefined ? String(req.body.password) : "";
+
+      if (!nextName) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter the employee full name." });
+      }
+      if (!nextUsername || nextUsername.length < 3 || /\s/.test(nextUsername)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a username (at least 3 characters, no spaces)." });
+      }
+      if (!isValidRole(nextRole)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Select a valid role." });
+      }
+      if (nextPassword && nextPassword.length < 6) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "New password must be at least 6 characters." });
+      }
+
+      if (current.id === req.user.id && (!nextActive || nextRole !== "admin")) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "You cannot deactivate or remove Admin role from your own active account." });
+      }
+
+      if (nextUsername !== current.username.toLowerCase()) {
+        const dup = await client.query(
+          "SELECT id FROM users WHERE LOWER(username) = LOWER($1) AND id <> $2",
+          [nextUsername, current.id]
+        );
+        if (dup.rows.length > 0) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ error: "That username is already in use." });
+        }
+      }
+
+      const oldChanges = [];
+      const newChanges = [];
+      let action = "staff_updated";
+
+      if (current.name !== nextName) {
+        oldChanges.push(`Name: ${current.name}`);
+        newChanges.push(`Name: ${nextName}`);
+      }
+      if (current.username !== nextUsername) {
+        oldChanges.push(`Username: ${current.username}`);
+        newChanges.push(`Username: ${nextUsername}`);
+      }
+      if (current.role !== nextRole) {
+        oldChanges.push(`Role: ${getRoleLabel(current.role)}`);
+        newChanges.push(`Role: ${getRoleLabel(nextRole)}`);
+        action = "role_changed";
+      }
+      if ((current.phone || "") !== nextPhone) {
+        oldChanges.push(`Phone: ${current.phone || "None"}`);
+        newChanges.push(`Phone: ${nextPhone || "None"}`);
+      }
+      if (current.active !== nextActive) {
+        oldChanges.push(`Status: ${current.active ? "Active" : "Inactive"}`);
+        newChanges.push(`Status: ${nextActive ? "Active" : "Inactive"}`);
+        if (oldChanges.length === 1) {
+          action = nextActive ? "staff_reactivated" : "staff_deactivated";
+        }
+      }
+      if (nextPassword) {
+        oldChanges.push("Password: [protected]");
+        newChanges.push("Password: [updated]");
+      }
+
+      const passwordHash = nextPassword
+        ? await bcrypt.hash(nextPassword, BCRYPT_ROUNDS)
+        : current.password_hash;
+
+      const updatedResult = await client.query(
+        `UPDATE users
+         SET name = $1, username = $2, password_hash = $3, role = $4, phone = $5, active = $6
+         WHERE id = $7
+         RETURNING id, employee_code, name, username, role, phone, active, created_at`,
+        [nextName, nextUsername, passwordHash, nextRole, nextPhone, nextActive, current.id]
+      );
+
+      const updated = updatedResult.rows[0];
+
+      if (!nextActive || current.role !== nextRole) {
+        await deleteUserSessions(client, updated.id);
+      }
+
+      if (oldChanges.length > 0) {
+        await insertAuditLog(client, {
+          actor: req.user,
+          action,
+          entity: updated.employee_code,
+          oldValue: oldChanges.join("; "),
+          newValue: newChanges.join("; "),
+          summary: `Updated ${updated.name} (${updated.employee_code}).`
+        });
+      }
+
+      await client.query("COMMIT");
+      return res.json({ employee: toSafeUser(updated) });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      return next(err);
+    } finally {
+      client.release();
+    }
+  }
+
+  router.put("/:id", handleUpdate);
+  router.patch("/:id", handleUpdate);
+
+  return router;
+}
+
+module.exports = {
+  createUsersRouter
+};

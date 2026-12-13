@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily overview — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .module-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
+    }
+
+    @media (min-width: 640px) {
+      .module-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .module-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: var(--space-4);
+    }
+
+    .module-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--space-3);
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var roleModules = {
+        admin: [
+          {
+            title: "Staff management and attendance",
+            phase: "Phase 2",
+            desc: "Register three fingers per employee, run the entrance attendance kiosk, and review working hours for all staff."
+          },
+          {
+            title: "Cylinder stock ledger",
+            phase: "Phase 3",
+            desc: "Track full, empty, damaged, and missing cylinders with balances derived strictly from ledger entries."
+          },
+          {
+            title: "Delivery trips and fingerprint confirmation",
+            phase: "Phase 4",
+            desc: "Confirm godown dispatches and returns with delivery agent fingerprints and track trip durations."
+          },
+          {
+            title: "Correction requests",
+            phase: "Phase 5",
+            desc: "Review godown correction requests side by side and approve or reject changes with full audit history."
+          },
+          {
+            title: "Daily report and stock planning",
+            phase: "Phase 6",
+            desc: "Review opening/closing stock, per-agent statistics, pending orders, and next-day shortfall readiness."
+          }
+        ],
+        office: [
+          {
+            title: "My attendance",
+            phase: "Phase 2",
+            desc: "Check in and check out at the entrance kiosk and view your own attendance history only."
+          }
+        ],
+        godown: [
+          {
+            title: "My attendance",
+            phase: "Phase 2",
+            desc: "Check in and check out at the entrance kiosk and view your own attendance history."
+          },
+          {
+            title: "Cylinder stock movements",
+            phase: "Phase 3",
+            desc: "View relevant cylinder movements and balances at the godown without directly editing confirmed entries."
+          },
+          {
+            title: "Dispatch and return confirmation",
+            phase: "Phase 4",
+            desc: "Record outgoing full cylinders and returned empties/undelivered cylinders verified by the delivery agent's fingerprint."
+          },
+          {
+            title: "Correction requests",
+            phase: "Phase 5",
+            desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
+          }
+        ],
+        delivery: [
+          {
+            title: "My attendance",
+            phase: "Phase 2",
+            desc: "Check in and check out at the entrance kiosk and view your own attendance history."
+          },
+          {
+            title: "My trips and deliveries",
+            phase: "Phase 4",
+            desc: "View your own dispatch quantities, returned undelivered cylinders, completed deliveries, and trip durations."
+          }
+        ],
+        driver: [
+          {
+            title: "My attendance",
+            phase: "Phase 2",
+            desc: "Check in and check out at the entrance kiosk and view your own attendance history."
+          }
+        ]
+      };
+
+      window.HPG_UI.initShell({
+        pageKey: "dashboard",
+        pageTitle: "Daily overview"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var ctx = shell.context;
+        var role = ctx.effectiveRole;
+        var roleLabel = window.HPG_AUTH.getRoleLabel(role);
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+
+        window.HPG_API.getDashboardSummary().then(function (dashRes) {
+          var summary = (dashRes && dashRes.summary) || {};
+          var stats = summary.stats || null;
+          var modules = summary.modules || roleModules[role] || [];
+
+          var headerActions = role === "admin"
+            ? '<a class="btn btn-primary" href="staff.html">Manage staff</a>' +
+              '<a class="btn btn-secondary" href="audit-log.html">View audit log</a>'
+            : "";
+
+          var roleNotice = "";
+          if (ctx.isRoleSwitched) {
+            roleNotice =
+              '<div class="alert alert-info" style="margin-bottom: var(--space-5);">' +
+              '<div class="alert-body">' +
+              window.HPG_UI.ICONS.info +
+              "<span>Prototype role preview active: viewing menus and modules as " + esc(roleLabel) + ".</span>" +
+              "</div>" +
+              "</div>";
+          }
+
+          var adminSummarySection = "";
+          if (role === "admin" && stats) {
+            adminSummarySection =
+              '<section class="section" aria-labelledby="foundation-tally-heading">' +
+              '<h2 id="foundation-tally-heading" class="sr-only">Application foundation totals</h2>' +
+              '<div class="tally">' +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tally-figure-full tabular-nums">' + stats.activeStaffCount + "</div>" +
+              '<div class="tally-label">Active staff accounts</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + stats.inactiveStaffCount + "</div>" +
+              '<div class="tally-label">Inactive accounts</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + stats.auditEntryCount + "</div>" +
+              '<div class="tally-label">Audit log entries</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + stats.definedRolesCount + "</div>" +
+              '<div class="tally-label">Defined staff roles</div>' +
+              "</div>" +
+              "</div>" +
+              "</section>";
+          }
+
+          var cardsHtml = modules
+            .map(function (mod) {
+              return (
+                '<article class="panel module-card">' +
+                '<div class="stack-3">' +
+                '<div class="module-card-top">' +
+                "<h3>" + esc(mod.title) + "</h3>" +
+                '<span class="badge badge-pending">' + esc(mod.phase) + "</span>" +
+                "</div>" +
+                '<p class="type-table muted">' + esc(mod.desc) + "</p>" +
+                "</div>" +
+                '<div class="empty-state" style="padding: var(--space-4);">' +
+                '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="var(--ink-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+                '<path d="M9.5 3h5"></path><path d="M12 3v3"></path><rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>' +
+                "</svg>" +
+                '<p class="type-caption" style="margin: 0;">Scheduled for ' + esc(mod.phase) + ".</p>" +
+                "</div>" +
+                "</article>"
+              );
+            })
+            .join("");
+
+          root.innerHTML =
+            '<div class="page-header">' +
+            "<div>" +
+            "<h1>Daily overview</h1>" +
+            '<p class="page-subtitle">' +
+            esc(window.HPG_UI.formatTodayIst()) +
+            " · Role: " +
+            esc(roleLabel) +
+            "</p>" +
+            "</div>" +
+            (headerActions ? '<div class="page-actions">' + headerActions + "</div>" : "") +
+            "</div>" +
+            roleNotice +
+            adminSummarySection +
+            '<section class="section" aria-labelledby="modules-heading">' +
+            '<div class="section-header">' +
+            '<h2 id="modules-heading">Modules for ' + esc(roleLabel) + "</h2>" +
+            "<p>Built on the Phase 1 foundation. Modules below reflect your confirmed role permissions.</p>" +
+            "</div>" +
+            '<div class="module-grid">' +
+            cardsHtml +
+            "</div>" +
+            "</section>";
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

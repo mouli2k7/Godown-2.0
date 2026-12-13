@@ -1,0 +1,58 @@
+# Roles and Permissions Matrix
+
+> **Source:** [README.md Section 3](../README.md#3-roles-and-permissions), Phase 1 least-privilege baseline, and Phase 0 owner answers.  
+> **Rule:** Original wording is preserved beside updated decisions. Items marked **Proposed (pending confirmation)** require explicit owner confirmation before implementation in Phase 2 / Phase 3.  
+> **Security note (Core Principle 5):** In server mode (`http://localhost`), Express enforces every API route and page route on the backend (`401` when unauthenticated, `403` when unauthorized). In `file://` prototype mode, UI blocking is demonstration-only.
+
+---
+
+## 1. Roles Overview
+
+| Role | Description | Confirmed & Proposed Scope |
+|---|---|---|
+| **Admin** | Business owner / primary administrator | Full visibility across staff, attendance, trips, stock ledger, approvals, audit logs, daily reports, and planning. Enters forgotten check-outs manually (logged with who, when, why as "entered by admin") and approves manual attendance entries made on scanner failure. Important admin actions are logged. |
+| **Office staff** | Perform office-related work | *v1.0: TBD. Phase 1 baseline:* Own attendance only (`My attendance`). **Proposed (pending confirmation):** May also enter manual attendance for others when the scanner fails (stays `pending` until Admin approves; entry feature built in Phase 2). |
+| **Delivery staff** | Deliver cylinders to customers | Own attendance, delivery history, trip records, and personal statistics only. Cannot see other agents' histories or full dealership reports. |
+| **Drivers** | Transport gas from filling plant to office/godown | Own attendance tracking only in the initial version. Additional features **TBD**. |
+| **Godown staff** | Record dispatches and returns at the godown | Own attendance, view relevant cylinder movements, record dispatches/returns, and submit correction requests. Cannot edit confirmed records. |
+| **Godown manager** *(Proposed, pending confirmation)* | Manages godown stock & physical counts | Everything `Godown staff` can do, plus classifying damaged or missing cylinders and recording start/end-of-day physical counts. *(Proposed in Phase 0, pending owner confirmation)* |
+
+---
+
+## 2. Permission Matrix
+
+| Permission | Admin | Office Staff | Delivery Staff | Drivers | Godown Staff | Godown Manager *(Proposed)* |
+|---|---|---|---|---|---|---|
+| View own attendance | Yes | Yes *(was TBD)* | Yes | Yes | Yes *(was TBD)* | Yes *(Proposed)* |
+| View all attendance | Yes | No *(was TBD)* | No | No | No *(was No, unless authorized)* | No *(Proposed)* |
+| Enter manual attendance on scanner failure | Yes (and approves pending) | **Proposed: Yes (for others, stays pending until Admin approves; was No)** | No | No | No | No *(Proposed)* |
+| Enter forgotten check-out manually | Yes (logged as "entered by admin"; was TBD) | No | No | No | No | No *(Proposed)* |
+| View own delivery history | Yes | No *(was TBD)* | Yes | Not applicable initially | Relevant operational records | Relevant operational records *(Proposed)* |
+| View other agents' histories | Yes | No *(was TBD)* | No | Not applicable | Relevant operational records | Relevant operational records *(Proposed)* |
+| View cylinder movements | Yes | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | Yes | Yes *(Proposed)* |
+| Record physical counts & classify damaged/missing | Yes | No | No | No | No | **Proposed: Yes** |
+| Edit confirmed records | Authorized admin action | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | No | No *(Proposed)* |
+| Submit correction request | Yes | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | Yes | Yes *(Proposed)* |
+| Approve / reject corrections | Yes | No | No | No | No | No *(Proposed)* |
+| View complete dealership reports | Yes | No *(was No, unless authorized)* | No | No | No *(was No, unless authorized)* | No *(Proposed)* |
+
+---
+
+## 3. Remaining Open Questions (Future Phases)
+
+- **Confirm proposed roles & permissions:** Owner confirmation needed for adding the `Godown manager` role and allowing `Office staff` to enter manual attendance for others on scanner failure.
+- **Dispatch and return creation (Phase 4):** Who besides Godown staff, Godown manager *(if confirmed)*, and Admin may create dispatch and return entries? (**TBD**)
+- **Dispatch/return failed fingerprint scan (Phase 4):** How should failed scans during dispatch/return be handled beyond showing "Not confirmed"? (**TBD**)
+- **Assigned customer orders (Phase 4):** Should Delivery staff see assigned customer orders? (**TBD**)
+- **Daily dashboard limited view (Phase 6):** Admin only initially; whether Godown staff or Godown manager receive a limited view later is **TBD**.
+
+---
+
+## 4. Phase 1 Server & Page Access Enforcement (Currently Active)
+
+| Route / Endpoint | Admin | Office Staff | Godown Staff | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|
+| `GET /pages/login.html`, `POST /api/auth/login`, `POST /api/auth/logout` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `GET /pages/dashboard.html`, `GET /api/dashboard`, `GET /api/auth/me` | Yes | Yes (own attendance view) | Yes | Yes | Yes | `401` |
+| `GET /pages/staff.html`, `/api/users/*` | Yes | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/audit-log.html`, `GET /api/audit-log` | Yes | `403` | `403` | `403` | `403` | `401` |

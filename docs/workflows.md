@@ -1,0 +1,135 @@
+# Operational Workflows
+
+> **Source:** Consolidated from [README.md](../README.md) (Phases 0–6) and Phase 0 owner answers.  
+> **Rule:** Original TBD wording is preserved beside each new decision; unconfirmed items remain marked **TBD** or **Proposed (pending owner confirmation)**.
+
+---
+
+## 1. Attendance Workflow (Phase 2)
+
+- **Current manual process:** *Original: TBD (needs observation of existing register process).* **Owner update:** Attendance is currently kept in a paper book. Working hours are not fixed; they vary with bookings and the day. **Do not add late or overtime rules** — record actual check-in and check-out times only.
+- **Kiosk environment:** *Original kiosk device: TBD.* **Owner update:** Wi-Fi covers the office, staff use both phones and PCs, and a **PC with the fingerprint scanner** is an option for the entrance kiosk.
+- **Enrollment:** Register 3 fingers per employee (thumb, index, middle); any one registered finger identifies the employee.
+- **Forgotten check-out rule:** *Original: TBD.* **Owner update:** The **admin** enters the missing check-out manually. The system records who entered it, when, and why, and labels the record **"entered by admin"**.
+- **Scanner failure rule (attendance):** *Original: TBD.* **Owner update:** When the scanner fails, **office staff** enter the attendance manually *(proposed permission pending owner confirmation; entry feature built in Phase 2)*. The entry stays **"pending"** until the **admin approves** it.
+
+```mermaid
+flowchart TD
+    A["Employee arrives at entrance (PC/kiosk with scanner)"] --> B["Scan registered finger (1 of 3)"]
+    B --> C{"Scanner succeeds?"}
+    C -- "Scanner failure" --> D["Office staff enters attendance manually (status: pending)"]
+    D --> E["Admin approves or reviews entry"]
+    C -- "Matched" --> F{"Open check-in exists today?"}
+    F -- "No" --> G{"Repeated scan?"}
+    G -- "Yes" --> H["Ignore duplicate scan; show existing check-in"]
+    G -- "No" --> I["Record actual check-in timestamp (no late rules)"]
+    F -- "Yes (active shift)" --> J["Record actual check-out timestamp (no overtime rules)"]
+    J --> K["Calculate working duration = Check-out - Check-in"]
+    F -- "Forgot to check out" --> L["Admin enters check-out manually (who, when, why; 'entered by admin')"]
+```
+
+---
+
+## 2. Filling Plant Receipt and Refilling Workflow (Phase 3)
+
+- **Current plant arrival process:** **TBD** *(needs documentation of how plant receipts and challans are currently checked)*.
+- **Core rule:** Full and empty cylinders are separate categories; refilling is recorded as distinct ledger movements rather than overwriting totals.
+
+```mermaid
+flowchart LR
+    A["Empty cylinders at godown"] --> B["Ledger: Empty sent to filling plant"]
+    B --> C["Filling plant refills cylinders"]
+    C --> D["Ledger: Cylinders returned from refilling (categorized: Full / Damaged / etc.)"]
+    E["New full cylinders received from plant"] --> F["Ledger: Full receipt from filling plant"]
+```
+
+---
+
+## 3. Godown Dispatch and Return Workflow (Phase 4)
+
+- **Current manual dispatch/return recording:** **TBD**.
+- **Who may create entries:** Godown staff / Admin *(exact matrix TBD)*.
+- **Multiple trips per agent per day:** Supported conceptually; detailed rules **TBD**.
+- **Failed fingerprint scan during dispatch/return:** **TBD** *(must display "Not confirmed" and save nothing; fallback rule for dispatch/return TBD)*.
+
+### 3A. Dispatch Flow
+
+```mermaid
+flowchart TD
+    A["Select delivery agent (Agent picker)"] --> B["Enter full cylinders out (Quantity stepper)"]
+    B --> C["Review screen: agent, movement type, full count, time"]
+    C --> D["Delivery agent scans registered finger"]
+    D --> E{"Fingerprint verified?"}
+    E -- "Failed scan / lost connection" --> F["Show 'Not confirmed. Nothing was saved.'"]
+    E -- "Verified" --> G["Save confirmed Dispatch + create Trip ID"]
+    G --> H["Post ledger entry: Full dispatched (-)"]
+    H --> I["Show 'Confirmed' stamp"]
+```
+
+### 3B. Return Flow
+
+```mermaid
+flowchart TD
+    A["Pick open Trip ID"] --> B["Enter Empty cylinders returned"]
+    B --> C["Enter Full cylinders returned undelivered"]
+    C --> D["Compute Delivered = Full Dispatched - Full Returned"]
+    D --> E["Review screen: trip, full back, delivered, empties back"]
+    E --> F["Delivery agent scans registered finger"]
+    F --> G{"Fingerprint verified?"}
+    G -- "Failed scan / lost connection" --> H["Show 'Not confirmed. Nothing was saved.'"]
+    G -- "Verified" --> I["Save confirmed Return + Trip duration"]
+    I --> J["Post ledger entries: Full returned (+) and Empty returned (+)"]
+    J --> K{"Quantities match or discrepancy?"}
+    K -- "Matched" --> L["Trip status: Confirmed"]
+    K -- "Mismatch" --> M["Trip status: Discrepancy (flagged, never hidden)"]
+```
+
+---
+
+## 4. Physical Stock Count and Discrepancy Workflow (Phase 3)
+
+- **Opening/closing verification rules:** *Original: TBD.* **Owner update:** Stock is **physically counted at the start and end of each day**.
+- **Damaged/missing cylinder authority:** *Original: TBD.* **Owner update:** The **godown manager** manages stock and decides which cylinders are damaged or missing *(proposed `godown manager` role pending owner confirmation)*.
+- **Discrepancy tracing requirement:** When the physical count does not match the system balance, staff trace each delivery agent's cylinders taken and brought back and recalculate. The **discrepancy screen must display a per-agent breakdown** (`dispatched`, `delivered`, `returned undelivered`, `empties returned`).
+
+```mermaid
+flowchart TD
+    A["Start & end of day: physical count (Full, Empty, Damaged)"] --> B["Compare against ledger-derived system balance"]
+    B --> C{"Difference = 0?"}
+    C -- "Yes" --> D["Record verified stock count"]
+    C -- "No" --> E["Flag discrepancy + show per-agent breakdown (dispatched, delivered, returned undelivered, empties returned)"]
+    E --> F["Trace each agent's trips and recalculate"]
+    F --> G["Godown manager classifies damaged/missing; authorized adjustment recorded"]
+    G --> H["Original ledger history preserved intact"]
+```
+
+---
+
+## 5. Correction Request and Approval Workflow (Phase 5)
+
+```mermaid
+flowchart TD
+    A["Godown staff selects confirmed record (cannot edit directly)"] --> B["Submit correction request: proposed value + reason"]
+    B --> C["Original record remains UNCHANGED (status: Pending)"]
+    C --> D["Admin reviews Original vs Requested side by side"]
+    D --> E{"Admin decision"}
+    E -- "Approve" --> F["Apply controlled correction to official record"]
+    F --> G["Log audit entry: who, when, original, new, Approved"]
+    E -- "Reject" --> H["Keep original record unchanged"]
+    H --> I["Log audit entry: who, when, original, proposed, Rejected"]
+```
+
+---
+
+## 6. Daily Overview and Next-Day Stock Planning Workflow (Phase 6)
+
+```mermaid
+flowchart LR
+    A["Available Full Stock (ledger)"] --> D["Projected Available = Available + Confirmed Incoming"]
+    B["Confirmed Incoming from Plant"] --> D
+    C["Unconfirmed Expected Incoming"] -. "Shown separately; NOT counted as guaranteed" .-> D
+    E["Pending Customer Orders (Demand)"] --> F{"Projected Available >= Demand?"}
+    D --> F
+    F -- "Yes" --> G["Ready for next day (Surplus / Buffer shown)"]
+    F -- "No" --> H["Flag Shortfall = Demand - Projected Available"]
+```
