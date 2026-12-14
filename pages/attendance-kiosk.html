@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance kiosk — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .kiosk-hero {
+      text-align: center;
+      padding: var(--space-5) var(--space-4);
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: var(--space-5);
+    }
+
+    .kiosk-date {
+      font-size: 1.125rem;
+      color: var(--ink-muted);
+      margin-top: var(--space-2);
+    }
+
+    .kiosk-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-5);
+      align-items: start;
+    }
+
+    @media (min-width: 1024px) {
+      .kiosk-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/scanner-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      window.HPG_UI.initShell({
+        pageKey: "attendance-kiosk",
+        pageTitle: "Attendance kiosk"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var serverMode = window.HPG_API.isServerMode();
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+        var directory = [];
+        var scannerStatus = { mode: "none", available: false, isSimulated: false, message: "" };
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Entrance attendance kiosk</h1>" +
+          '<p class="page-subtitle">PC station with fingerprint scanner. Actual check-in and check-out times only (Asia/Kolkata).</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-secondary" href="attendance.html">Attendance history</a>' +
+          "</div>" +
+          "</div>" +
+          '<div id="kiosk-sim-banner" class="alert alert-warning proto-only is-hidden" style="margin-bottom: var(--space-5);" role="status">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.info + "<strong>Simulated scanner. Not real fingerprints.</strong></div>" +
+          "</div>" +
+          '<section class="kiosk-hero" aria-label="Current time in Asia/Kolkata">' +
+          '<div id="kiosk-clock" class="type-clock tabular-nums">--:--</div>' +
+          '<div id="kiosk-date" class="kiosk-date">' + esc(window.HPG_UI.formatTodayIst()) + "</div>" +
+          "</section>" +
+          '<section class="section kiosk-grid" aria-label="Scanner terminal">' +
+          '<div class="stack-4">' +
+          '<div id="kiosk-fp-panel" class="fingerprint-panel" style="max-width: none;" aria-live="polite">' +
+          '<div id="kiosk-fp-icon" class="fingerprint-icon-box">' +
+          window.HPG_UI.ICONS["finger-enrollment"] +
+          "</div>" +
+          '<div id="kiosk-fp-stamp" class="stamp is-hidden">' +
+          '<span id="kiosk-fp-stamp-title" class="stamp-title">Confirmed</span>' +
+          '<span id="kiosk-fp-stamp-time" class="stamp-time tabular-nums"></span>' +
+          "</div>" +
+          '<div id="kiosk-fp-alert" class="alert alert-error is-hidden" style="width: 100%;">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.cross + '<span id="kiosk-fp-alert-text"></span></div>' +
+          "</div>" +
+          '<div id="kiosk-fp-repeat" class="alert alert-warning is-hidden" style="width: 100%;">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.info + '<span id="kiosk-fp-repeat-text"></span></div>' +
+          "</div>" +
+          '<h2 id="kiosk-fp-heading">Place your finger on the scanner</h2>' +
+          '<p id="kiosk-fp-sub" class="muted" style="margin: 0;">Any one of your three registered fingers (thumb, index, or middle) works for check-in and check-out.</p>' +
+          '<div id="kiosk-unavailable-actions" class="cluster is-hidden">' +
+          '<button type="button" id="kiosk-recheck-btn" class="btn btn-secondary">Check scanner again</button>' +
+          '<a class="btn btn-primary" href="attendance.html">Mark attendance manually</a>' +
+          "</div>" +
+          "</div>" +
+          '<div id="kiosk-last-scan" class="alert alert-info is-hidden">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.info + '<span id="kiosk-last-scan-text"></span></div>' +
+          "</div>" +
+          "</div>" +
+          '<div class="stack-4">' +
+          '<div id="kiosk-sim-controls" class="panel proto-only stack-4 is-hidden">' +
+          "<div>" +
+          '<div class="type-caption" style="color: var(--blue-700); font-weight: 600;">Scanner simulator (SCANNER_MODE=simulator)</div>' +
+          '<p class="type-table muted" style="margin-top: var(--space-1);">Pick an enrolled employee to simulate placing their finger on the scanner, or test failure states.</p>' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="kiosk-sim-employee">Employee placing finger</label>' +
+          '<select id="kiosk-sim-employee" class="field-control"></select>' +
+          '<span id="kiosk-sim-finger-hint" class="field-help"></span>' +
+          "</div>" +
+          '<div class="cluster">' +
+          '<button type="button" id="kiosk-scan-btn" class="btn btn-primary btn-godown">Scan fingerprint</button>' +
+          '<button type="button" id="kiosk-fail-btn" class="btn btn-secondary">Simulate failed scan</button>' +
+          '<button type="button" id="kiosk-conn-btn" class="btn btn-danger">Simulate no connection</button>' +
+          "</div>" +
+          "</div>" +
+          '<div id="kiosk-manual-box" class="panel stack-3 is-hidden">' +
+          "<h2>Scanner unavailable</h2>" +
+          "<p class=\"type-table muted\" style=\"margin: 0;\">Ask office staff to mark attendance manually. Manual entries by office staff remain pending until the administrator approves them.</p>" +
+          '<div class="cluster">' +
+          '<button type="button" id="kiosk-recheck-btn-2" class="btn btn-secondary">Check scanner again</button>' +
+          '<a class="btn btn-primary" href="attendance.html">Go to manual attendance</a>' +
+          "</div>" +
+          "</div>" +
+          (!serverMode
+            ? '<div id="kiosk-proto-toggle-box" class="panel proto-only stack-2">' +
+              '<div class="type-caption" style="color: var(--blue-700); font-weight: 600;">Prototype offline mode</div>' +
+              '<p class="type-caption" style="margin: 0;">Scanner defaults to unavailable. You can switch the offline file preview into simulator mode if needed.</p>' +
+              '<div><button type="button" id="kiosk-toggle-proto-sim" class="btn btn-secondary">Enable simulator for offline demo</button></div>' +
+              "</div>"
+            : "") +
+          "</div>" +
+          "</section>" +
+          '<section class="section" aria-labelledby="kiosk-today-heading">' +
+          '<div id="kiosk-today-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var clockEl = document.getElementById("kiosk-clock");
+        var dateEl = document.getElementById("kiosk-date");
+        var simBanner = document.getElementById("kiosk-sim-banner");
+        var simControls = document.getElementById("kiosk-sim-controls");
+        var manualBox = document.getElementById("kiosk-manual-box");
+        var unavailActions = document.getElementById("kiosk-unavailable-actions");
+        var fpPanel = document.getElementById("kiosk-fp-panel");
+        var fpIcon = document.getElementById("kiosk-fp-icon");
+        var fpStamp = document.getElementById("kiosk-fp-stamp");
+        var fpStampTitle = document.getElementById("kiosk-fp-stamp-title");
+        var fpStampTime = document.getElementById("kiosk-fp-stamp-time");
+        var fpAlert = document.getElementById("kiosk-fp-alert");
+        var fpAlertText = document.getElementById("kiosk-fp-alert-text");
+        var fpRepeat = document.getElementById("kiosk-fp-repeat");
+        var fpRepeatText = document.getElementById("kiosk-fp-repeat-text");
+        var fpHeading = document.getElementById("kiosk-fp-heading");
+        var fpSub = document.getElementById("kiosk-fp-sub");
+        var lastScanBox = document.getElementById("kiosk-last-scan");
+        var lastScanText = document.getElementById("kiosk-last-scan-text");
+        var simSelect = document.getElementById("kiosk-sim-employee");
+        var simHint = document.getElementById("kiosk-sim-finger-hint");
+        var scanBtn = document.getElementById("kiosk-scan-btn");
+        var todayWrap = document.getElementById("kiosk-today-wrap");
+
+        function updateClock() {
+          try {
+            var now = new Date();
+            clockEl.textContent = new Intl.DateTimeFormat("en-IN", {
+              timeZone: "Asia/Kolkata",
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false
+            }).format(now);
+            dateEl.textContent = window.HPG_UI.formatTodayIst();
+          } catch (err) {
+            clockEl.textContent = "--:--";
+          }
+        }
+        updateClock();
+        window.setInterval(updateClock, 15000);
+
+        function updateSelectedHint() {
+          var emp = directory.find(function (e) { return e.id === simSelect.value; });
+          if (!emp) { simHint.textContent = ""; return; }
+          var fingers = emp.enrolledFingers || [];
+          simHint.textContent = fingers.length > 0
+            ? "Enrolled fingers: " + fingers.join(", ") + "."
+            : "No fingers enrolled yet. Enroll at least one finger on the Finger enrollment page.";
+        }
+
+        function setKioskState(state, title, detail) {
+          fpPanel.classList.remove("fingerprint-reading");
+          fpIcon.classList.remove("is-hidden");
+          fpStamp.classList.add("is-hidden");
+          fpAlert.classList.add("is-hidden");
+          fpRepeat.classList.add("is-hidden");
+          fpHeading.classList.remove("is-hidden");
+          fpSub.classList.remove("is-hidden");
+
+          if (state === "waiting") {
+            fpHeading.textContent = "Place your finger on the scanner";
+            fpSub.textContent = "Any one of your three registered fingers (thumb, index, or middle) works for check-in and check-out.";
+          } else if (state === "reading") {
+            fpPanel.classList.add("fingerprint-reading");
+            fpHeading.textContent = "Reading fingerprint.";
+            fpSub.textContent = "Keep your finger steady on the scanner.";
+          } else if (state === "confirmed") {
+            fpIcon.classList.add("is-hidden");
+            fpStamp.classList.remove("is-hidden");
+            fpStampTitle.textContent = title || "Confirmed";
+            fpStampTime.textContent = window.HPG_UI.formatIstTime(new Date().toISOString());
+            fpHeading.textContent = detail;
+            fpSub.textContent = "Actual timestamp recorded in Asia/Kolkata.";
+          } else if (state === "repeat") {
+            fpRepeat.classList.remove("is-hidden");
+            fpRepeatText.textContent = detail;
+            fpHeading.textContent = "Already scanned";
+            fpSub.textContent = "Repeat scans within one minute are ignored so no duplicate record is created.";
+          } else if (state === "error") {
+            fpIcon.classList.add("is-hidden");
+            fpHeading.classList.add("is-hidden");
+            fpSub.classList.add("is-hidden");
+            fpAlert.classList.remove("is-hidden");
+            fpAlertText.textContent = detail;
+          }
+        }
+
+        function applyScannerStatus(status) {
+          scannerStatus = status;
+          if (window.HPG_SCANNER) {
+            window.HPG_SCANNER.setMode(status.mode);
+          }
+
+          if (status.mode === "simulator") {
+            simBanner.classList.remove("is-hidden");
+            simControls.classList.remove("is-hidden");
+            manualBox.classList.add("is-hidden");
+            unavailActions.classList.add("is-hidden");
+            setKioskState("waiting");
+          } else {
+            simBanner.classList.add("is-hidden");
+            simControls.classList.add("is-hidden");
+            manualBox.classList.remove("is-hidden");
+            unavailActions.classList.remove("is-hidden");
+            var msg = (status.message || window.HPG_SCANNER.UNAVAILABLE_MSG) + " Ask office staff to mark attendance manually.";
+            setKioskState("error", null, msg);
+          }
+        }
+
+        function checkScanner() {
+          return window.HPG_API.getScannerStatus().then(function (res) {
+            applyScannerStatus(res.status);
+          });
+        }
+
+        function loadTodayTable() {
+          window.HPG_API.getTodayAttendance().then(function (res) {
+            var rows = (res && res.records) || [];
+            if (rows.length === 0) {
+              todayWrap.innerHTML =
+                '<div class="empty-state">' +
+                "<p>No attendance records yet today.</p>" +
+                "</div>";
+              return;
+            }
+
+            var tbody = rows
+              .map(function (r) {
+                var badge = r.status === "present"
+                  ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Present</span>"
+                  : (r.status === "pending"
+                    ? '<span class="badge badge-pending">Pending approval</span>'
+                    : (r.status === "rejected"
+                      ? '<span class="badge badge-error">' + window.HPG_UI.ICONS.cross + "Rejected</span>"
+                      : '<span class="badge badge-pending">Incomplete</span>'));
+
+                return (
+                  "<tr>" +
+                  "<td>" + esc(r.employeeName) + "</td>" +
+                  '<td data-label="Category">' + esc(window.HPG_AUTH.getRoleLabel(r.role)) + "</td>" +
+                  '<td data-label="Check-in" class="tabular-nums">' + esc(window.HPG_UI.formatIstTime(r.checkInAt)) + "</td>" +
+                  '<td data-label="Check-out" class="tabular-nums">' + esc(window.HPG_UI.formatIstTime(r.checkOutAt)) + "</td>" +
+                  '<td data-label="Duration" class="num">' + esc(window.HPG_UI.formatDuration(r.durationMinutes)) + "</td>" +
+                  '<td data-label="Status">' + badge + "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            todayWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              '<caption id="kiosk-today-heading" class="ledger-caption">Today (' + esc(res.attendanceDate || "") + ")</caption>" +
+              "<thead><tr>" +
+              '<th scope="col">Employee</th>' +
+              '<th scope="col">Category</th>' +
+              '<th scope="col">Check-in</th>' +
+              '<th scope="col">Check-out</th>' +
+              '<th scope="col" class="num">Duration</th>' +
+              '<th scope="col">Status</th>' +
+              "</tr></thead>" +
+              "<tbody>" + tbody + "</tbody>" +
+              "</table>";
+          });
+        }
+
+        function triggerScan(outcome) {
+          scanBtn.disabled = true;
+          setKioskState("reading");
+
+          window.HPG_SCANNER.identify(directory, {
+            selectedEmployeeId: simSelect.value,
+            outcome: outcome
+          }).then(function (idRes) {
+            if (!idRes.ok) {
+              scanBtn.disabled = false;
+              setKioskState("error", null, idRes.error);
+              return;
+            }
+
+            window.HPG_API.recordAttendanceScan(idRes.employee.id, idRes.fingerPosition)
+              .then(function (apiRes) {
+                scanBtn.disabled = false;
+                if (!apiRes.ok) {
+                  setKioskState("error", null, apiRes.error);
+                  return;
+                }
+
+                lastScanBox.classList.remove("is-hidden");
+                lastScanText.textContent = "Last scan: " + apiRes.message;
+
+                if (apiRes.action === "already_scanned" || apiRes.action === "already_completed") {
+                  setKioskState("repeat", "Already scanned", apiRes.message);
+                } else if (apiRes.action === "checked_out") {
+                  setKioskState("confirmed", "Checked out", apiRes.message);
+                } else {
+                  setKioskState("confirmed", "Checked in", apiRes.message);
+                }
+                loadTodayTable();
+              });
+          });
+        }
+
+        simSelect.addEventListener("change", updateSelectedHint);
+        scanBtn.addEventListener("click", function () { triggerScan("success"); });
+        document.getElementById("kiosk-fail-btn").addEventListener("click", function () { triggerScan("not_matched"); });
+        document.getElementById("kiosk-conn-btn").addEventListener("click", function () { triggerScan("no_connection"); });
+        document.getElementById("kiosk-recheck-btn").addEventListener("click", checkScanner);
+        document.getElementById("kiosk-recheck-btn-2").addEventListener("click", checkScanner);
+
+        var protoToggle = document.getElementById("kiosk-toggle-proto-sim");
+        if (protoToggle) {
+          protoToggle.addEventListener("click", function () {
+            var next = window.HPG_SCANNER.getMode() === "simulator" ? "none" : "simulator";
+            window.HPG_SCANNER.setMode(next);
+            protoToggle.textContent = next === "simulator" ? "Disable simulator" : "Enable simulator for offline demo";
+            checkScanner();
+          });
+        }
+
+        window.HPG_API.getKioskDirectory().then(function (res) {
+          directory = (res && res.employees) || [];
+          simSelect.innerHTML = directory
+            .map(function (e) {
+              var count = (e.enrolledFingers || []).length;
+              return '<option value="' + esc(e.id) + '">' + esc(e.name + " (" + window.HPG_AUTH.getRoleLabel(e.role) + " · " + count + " fingers)") + "</option>";
+            })
+            .join("");
+          var firstEnrolled = directory.find(function (e) { return (e.enrolledFingers || []).length > 0; });
+          if (firstEnrolled) simSelect.value = firstEnrolled.id;
+          updateSelectedHint();
+        });
+
+        checkScanner();
+        loadTodayTable();
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Attendance history — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      function todayIstInput() {
+        try {
+          return new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Kolkata",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+          }).format(new Date());
+        } catch (err) {
+          return new Date().toISOString().slice(0, 10);
+        }
+      }
+
+      function istDateTimeToIso(dateStr, timeStr) {
+        if (!dateStr || !timeStr) return null;
+        return new Date(dateStr + "T" + timeStr + ":00+05:30").toISOString();
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "attendance",
+        pageTitle: "Attendance history"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var ctx = shell.context;
+        var role = ctx.effectiveRole;
+        var isAdmin = role === "admin";
+        var canEnterManual = role === "admin" || role === "office";
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+
+        var headerActions = "";
+        if (canEnterManual) {
+          headerActions += '<button type="button" id="toggle-manual-btn" class="btn btn-primary">Enter manual attendance</button>';
+          headerActions += '<a class="btn btn-secondary" href="attendance-kiosk.html">Open kiosk</a>';
+        }
+
+        var adminFiltersHtml = isAdmin
+          ? '<div class="field">' +
+            '<label class="field-label" for="att-category">Staff category</label>' +
+            '<select id="att-category" class="field-control">' +
+            '<option value="all">All categories</option>' +
+            '<option value="admin">Admin</option>' +
+            '<option value="office">Office staff</option>' +
+            '<option value="godown">Godown staff</option>' +
+            '<option value="godown_manager">Godown manager</option>' +
+            '<option value="delivery">Delivery staff</option>' +
+            '<option value="driver">Driver</option>' +
+            "</select>" +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="att-employee">Employee</label>' +
+            '<select id="att-employee" class="field-control"><option value="all">All staff</option></select>' +
+            "</div>"
+          : "";
+
+        var manualSectionHtml = canEnterManual
+          ? '<section id="manual-entry-section" class="section is-hidden" aria-labelledby="manual-entry-heading">' +
+            '<div class="panel stack-4" style="max-width: 40rem;">' +
+            '<div class="cluster" style="justify-content: space-between;">' +
+            '<h2 id="manual-entry-heading">Manual attendance entry (scanner failure)</h2>' +
+            '<button type="button" id="cancel-manual-btn" class="btn btn-quiet">Cancel</button>' +
+            "</div>" +
+            '<p class="type-table muted" style="margin: 0;">' +
+            (isAdmin
+              ? "Admin manual entries are recorded as approved and logged in the audit log."
+              : "Entries made by Office staff stay Pending until the Administrator approves them and are not counted in working hours until approved.") +
+            "</p>" +
+            '<div id="manual-error" class="alert alert-error is-hidden" role="alert" aria-live="polite">' +
+            '<div class="alert-body">' + window.HPG_UI.ICONS.cross + '<span id="manual-error-text"></span></div>' +
+            "</div>" +
+            '<form id="manual-form" class="form-stack" novalidate>' +
+            '<div class="field">' +
+            '<label class="field-label" for="manual-employee">Employee</label>' +
+            '<select id="manual-employee" class="field-control"></select>' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="manual-date">Attendance date (IST)</label>' +
+            '<input id="manual-date" class="field-control" type="date" value="' + todayIstInput() + '">' +
+            "</div>" +
+            '<div class="grid-2">' +
+            '<div class="field">' +
+            '<label class="field-label" for="manual-checkin">Check-in time (IST)</label>' +
+            '<input id="manual-checkin" class="field-control" type="time" value="09:00">' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="manual-checkout">Check-out time <span class="field-optional">(optional)</span></label>' +
+            '<input id="manual-checkout" class="field-control" type="time">' +
+            "</div>" +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="manual-reason">Reason</label>' +
+            '<textarea id="manual-reason" class="field-control" placeholder="Explain why manual entry is needed (for example, scanner disconnected)"></textarea>' +
+            "</div>" +
+            '<div class="cluster">' +
+            '<button type="submit" class="btn btn-primary">' + (isAdmin ? "Save manual attendance" : "Submit for admin approval") + "</button>" +
+            '<button type="button" id="close-manual-btn" class="btn btn-secondary">Cancel</button>' +
+            "</div>" +
+            "</form>" +
+            "</div>" +
+            "</section>"
+          : "";
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>" + (isAdmin ? "Attendance history" : "My attendance") + "</h1>" +
+          '<p class="page-subtitle">' +
+          (isAdmin
+            ? "All staff attendance in Asia/Kolkata. Pending entries are not counted until approved."
+            : "Your personal check-in, check-out, and working hours in Asia/Kolkata.") +
+          "</p>" +
+          "</div>" +
+          (headerActions ? '<div class="page-actions">' + headerActions + "</div>" : "") +
+          "</div>" +
+          manualSectionHtml +
+          '<section class="section" aria-labelledby="att-tally-heading">' +
+          '<h2 id="att-tally-heading" class="sr-only">Attendance totals</h2>' +
+          '<div id="att-tally" class="tally"></div>' +
+          "</section>" +
+          '<section class="section" aria-labelledby="att-list-heading">' +
+          '<div class="filter-bar">' +
+          '<div class="field">' +
+          '<label class="field-label" for="att-date-from">From date</label>' +
+          '<input id="att-date-from" class="field-control" type="date">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="att-date-to">To date</label>' +
+          '<input id="att-date-to" class="field-control" type="date">' +
+          "</div>" +
+          adminFiltersHtml +
+          '<div class="field">' +
+          '<label class="field-label" for="att-status">Status</label>' +
+          '<select id="att-status" class="field-control">' +
+          '<option value="all">All statuses</option>' +
+          '<option value="present">Present</option>' +
+          '<option value="incomplete">Incomplete</option>' +
+          '<option value="pending">Pending approval</option>' +
+          '<option value="rejected">Rejected</option>' +
+          "</select>" +
+          "</div>" +
+          "</div>" +
+          '<div id="att-table-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var tallyEl = document.getElementById("att-tally");
+        var dateFromEl = document.getElementById("att-date-from");
+        var dateToEl = document.getElementById("att-date-to");
+        var catEl = document.getElementById("att-category");
+        var empEl = document.getElementById("att-employee");
+        var statusEl = document.getElementById("att-status");
+        var tableWrap = document.getElementById("att-table-wrap");
+
+        if (canEnterManual) {
+          var manualSection = document.getElementById("manual-entry-section");
+          var manualEmpSelect = document.getElementById("manual-employee");
+          var manualErr = document.getElementById("manual-error");
+          var manualErrText = document.getElementById("manual-error-text");
+
+          document.getElementById("toggle-manual-btn").addEventListener("click", function () {
+            manualSection.classList.remove("is-hidden");
+          });
+          document.getElementById("cancel-manual-btn").addEventListener("click", function () {
+            manualSection.classList.add("is-hidden");
+          });
+          document.getElementById("close-manual-btn").addEventListener("click", function () {
+            manualSection.classList.add("is-hidden");
+          });
+
+          window.HPG_API.getKioskDirectory().then(function (res) {
+            var list = (res && res.employees) || [];
+            var opts = list
+              .map(function (e) {
+                return '<option value="' + esc(e.id) + '">' + esc(e.name + " (" + e.id + " · " + window.HPG_AUTH.getRoleLabel(e.role) + ")") + "</option>";
+              })
+              .join("");
+            manualEmpSelect.innerHTML = opts;
+            if (empEl) {
+              empEl.innerHTML = '<option value="all">All staff</option>' + opts;
+            }
+          });
+
+          document.getElementById("manual-form").addEventListener("submit", function (event) {
+            event.preventDefault();
+            manualErr.classList.add("is-hidden");
+
+            var dateVal = document.getElementById("manual-date").value;
+            var inVal = document.getElementById("manual-checkin").value;
+            var outVal = document.getElementById("manual-checkout").value;
+            var reasonVal = document.getElementById("manual-reason").value;
+
+            var payload = {
+              employeeId: manualEmpSelect.value,
+              attendanceDate: dateVal,
+              checkInAt: istDateTimeToIso(dateVal, inVal),
+              checkOutAt: outVal ? istDateTimeToIso(dateVal, outVal) : null,
+              reason: reasonVal
+            };
+
+            window.HPG_API.createManualAttendance(payload, ctx.effectiveUser).then(function (res) {
+              if (!res.ok) {
+                manualErrText.textContent = res.error;
+                manualErr.classList.remove("is-hidden");
+                return;
+              }
+              manualSection.classList.add("is-hidden");
+              document.getElementById("manual-reason").value = "";
+              document.getElementById("manual-checkout").value = "";
+              loadAttendance();
+              window.HPG_UI.showToast(
+                isAdmin ? "Manual attendance saved." : "Manual attendance submitted for admin approval.",
+                false
+              );
+            });
+          });
+        }
+
+        function openCheckoutModal(record) {
+          var backdrop = document.createElement("div");
+          backdrop.className = "modal-backdrop";
+          var dialog = document.createElement("div");
+          dialog.className = "dialog";
+          dialog.setAttribute("role", "dialog");
+          dialog.setAttribute("aria-modal", "true");
+
+          dialog.innerHTML =
+            '<h2 class="type-subheading">Enter forgotten check-out</h2>' +
+            '<p class="type-table muted" style="margin-top: var(--space-1);">' +
+            esc(record.employeeName) + " · " + esc(record.attendanceDate) +
+            " (Checked in " + esc(window.HPG_UI.formatIstTime(record.checkInAt)) + ")" +
+            "</p>" +
+            '<div id="co-error" class="alert alert-error is-hidden" style="margin-top: var(--space-3);">' +
+            '<div class="alert-body">' + window.HPG_UI.ICONS.cross + '<span id="co-error-text"></span></div>' +
+            "</div>" +
+            '<form id="co-form" class="form-stack" style="margin-top: var(--space-3);" novalidate>' +
+            '<div class="field">' +
+            '<label class="field-label" for="co-time">Check-out time (IST)</label>' +
+            '<input id="co-time" class="field-control" type="time" value="18:00">' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="co-reason">Reason</label>' +
+            '<textarea id="co-reason" class="field-control" placeholder="Why is the admin entering check-out?"></textarea>' +
+            "</div>" +
+            '<div class="dialog-actions">' +
+            '<button type="button" id="co-cancel" class="btn btn-secondary">Cancel</button>' +
+            '<button type="submit" class="btn btn-primary">Save check-out</button>' +
+            "</div>" +
+            "</form>";
+
+          backdrop.appendChild(dialog);
+          document.body.appendChild(backdrop);
+
+          function close() {
+            if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+          }
+
+          dialog.querySelector("#co-cancel").addEventListener("click", close);
+          backdrop.addEventListener("click", function (e) { if (e.target === backdrop) close(); });
+          dialog.querySelector("#co-form").addEventListener("submit", function (e) {
+            e.preventDefault();
+            var timeVal = dialog.querySelector("#co-time").value;
+            var reasonVal = dialog.querySelector("#co-reason").value;
+            var iso = istDateTimeToIso(record.attendanceDate, timeVal);
+            window.HPG_API.enterManualCheckout(record.id, iso, reasonVal, ctx.effectiveUser).then(function (res) {
+              if (!res.ok) {
+                dialog.querySelector("#co-error-text").textContent = res.error;
+                dialog.querySelector("#co-error").classList.remove("is-hidden");
+                return;
+              }
+              close();
+              loadAttendance();
+              window.HPG_UI.showToast("Check-out recorded as entered by admin.", false);
+            });
+          });
+        }
+
+        function loadAttendance() {
+          var filters = {
+            dateFrom: dateFromEl.value,
+            dateTo: dateToEl.value,
+            status: statusEl.value
+          };
+          if (isAdmin) {
+            filters.category = catEl.value;
+            filters.employeeId = empEl.value;
+          }
+
+          window.HPG_API.getAttendanceHistory(filters).then(function (res) {
+            if (!res.ok) {
+              tableWrap.innerHTML = '<div class="alert alert-error"><div class="alert-body">' + esc(res.error) + "</div></div>";
+              return;
+            }
+            var records = res.data.records || [];
+            var summary = res.data.summary || {};
+
+            tallyEl.innerHTML =
+              '<div class="tally-item">' +
+              '<div class="tally-figure tally-figure-full tabular-nums">' + (summary.presentCount || 0) + "</div>" +
+              '<div class="tally-label">Approved present days</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure ' + ((summary.incompleteCount || 0) > 0 ? "tally-figure-alert" : "") + ' tabular-nums">' + (summary.incompleteCount || 0) + "</div>" +
+              '<div class="tally-label">Incomplete days</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + (summary.pendingCount || 0) + "</div>" +
+              '<div class="tally-label">Pending approval (not counted)</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + esc(window.HPG_UI.formatDuration(summary.totalApprovedMinutes || 0)) + "</div>" +
+              '<div class="tally-label">Approved working hours</div>' +
+              "</div>";
+
+            if (records.length === 0) {
+              tableWrap.innerHTML =
+                '<div class="empty-state">' +
+                "<p>No attendance records match the current filters.</p>" +
+                "</div>";
+              return;
+            }
+
+            var tbody = records
+              .map(function (r) {
+                var statusBadge = r.status === "present"
+                  ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Present</span>"
+                  : (r.status === "pending"
+                    ? '<span class="badge badge-pending">Pending approval</span>'
+                    : (r.status === "rejected"
+                      ? '<span class="badge badge-error">' + window.HPG_UI.ICONS.cross + "Rejected</span>"
+                      : '<span class="badge badge-error">Incomplete</span>'));
+
+                var methodDetail = r.enteredByAdmin
+                  ? '<span class="badge badge-info">Entered by admin</span>'
+                  : (r.method === "manual" ? "Manual (" + esc(r.enteredByName || "Office") + ")" : "Scanner");
+
+                var reasonNote = r.checkOutReason || r.entryReason || "";
+                if (reasonNote) {
+                  methodDetail += '<div class="type-caption">' + esc(reasonNote) + "</div>";
+                }
+
+                var actionBtns = "";
+                if (isAdmin && r.status === "incomplete" && r.approvalStatus === "approved") {
+                  actionBtns = '<button type="button" class="btn btn-secondary" data-checkout-id="' + esc(r.id) + '">Enter check-out</button>';
+                } else if (isAdmin && r.approvalStatus === "pending") {
+                  actionBtns =
+                    '<div class="cluster">' +
+                    '<button type="button" class="btn btn-primary" data-approve-id="' + esc(r.id) + '">Approve</button>' +
+                    '<button type="button" class="btn btn-danger" data-reject-id="' + esc(r.id) + '">Reject</button>' +
+                    "</div>";
+                }
+
+                return (
+                  "<tr>" +
+                  "<td>" + esc(r.attendanceDate) + "</td>" +
+                  (isAdmin ? '<td data-label="Employee"><strong><a href="staff-profile.html?id=' + encodeURIComponent(r.employeeCode) + '">' + esc(r.employeeName) + "</a></strong><div class=\"type-caption\">" + esc(window.HPG_AUTH.getRoleLabel(r.role)) + "</div></td>" : "") +
+                  '<td data-label="Check-in" class="tabular-nums">' + esc(window.HPG_UI.formatIstTime(r.checkInAt)) + "</td>" +
+                  '<td data-label="Check-out" class="tabular-nums">' + esc(window.HPG_UI.formatIstTime(r.checkOutAt)) + "</td>" +
+                  '<td data-label="Working hours" class="num">' + esc(r.approvalStatus === "approved" ? window.HPG_UI.formatDuration(r.durationMinutes) : "—") + "</td>" +
+                  '<td data-label="Method">' + methodDetail + "</td>" +
+                  '<td data-label="Status">' + statusBadge + "</td>" +
+                  (isAdmin ? '<td data-label="Actions">' + (actionBtns || "—") + "</td>" : "") +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            tableWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              '<caption id="att-list-heading" class="ledger-caption">Attendance records (' + records.length + ")</caption>" +
+              "<thead><tr>" +
+              '<th scope="col">Date</th>' +
+              (isAdmin ? '<th scope="col">Employee</th>' : "") +
+              '<th scope="col">Check-in (IST)</th>' +
+              '<th scope="col">Check-out (IST)</th>' +
+              '<th scope="col" class="num">Working hours</th>' +
+              '<th scope="col">Method / Note</th>' +
+              '<th scope="col">Status</th>' +
+              (isAdmin ? '<th scope="col">Actions</th>' : "") +
+              "</tr></thead>" +
+              "<tbody>" + tbody + "</tbody>" +
+              "</table>";
+
+            tableWrap.querySelectorAll("[data-checkout-id]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var id = btn.getAttribute("data-checkout-id");
+                var rec = records.find(function (r) { return String(r.id) === String(id); });
+                if (rec) openCheckoutModal(rec);
+              });
+            });
+
+            tableWrap.querySelectorAll("[data-approve-id]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var id = btn.getAttribute("data-approve-id");
+                window.HPG_API.approveManualAttendance(id, "", ctx.effectiveUser).then(function (r) {
+                  if (r.ok) {
+                    loadAttendance();
+                    window.HPG_UI.showToast("Manual attendance approved.", false);
+                  }
+                });
+              });
+            });
+
+            tableWrap.querySelectorAll("[data-reject-id]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var id = btn.getAttribute("data-reject-id");
+                window.HPG_UI.showConfirmDialog({
+                  title: "Reject manual attendance?",
+                  message: "The rejected entry will not be counted in working hours or present days.",
+                  cancelLabel: "Keep pending",
+                  confirmLabel: "Reject entry",
+                  isDanger: true,
+                  onConfirm: function () {
+                    window.HPG_API.rejectManualAttendance(id, "Rejected by admin", ctx.effectiveUser).then(function (r) {
+                      if (r.ok) {
+                        loadAttendance();
+                        window.HPG_UI.showToast("Manual attendance rejected.", false);
+                      }
+                    });
+                  }
+                });
+              });
+            });
+          });
+        }
+
+        [dateFromEl, dateToEl, statusEl, catEl, empEl].forEach(function (el) {
+          if (el) el.addEventListener("change", loadAttendance);
+        });
+
+        loadAttendance();
+      });
+    })();
+  </script>
+</body>
+</html>

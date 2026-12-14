@@ -73,7 +73,7 @@ function createInMemoryPool() {
         users.push(row);
         return { rows: [row] };
       }
-      const [employee_code, name, username, password_hash, role, phone, active] = params;
+      const [employee_code, name, username, password_hash, role, phone, active, joined_date] = params;
       const row = {
         id: nextUserId++,
         employee_code,
@@ -83,6 +83,7 @@ function createInMemoryPool() {
         role,
         phone,
         active,
+        joined_date: joined_date || new Date().toISOString().slice(0, 10),
         created_at: new Date().toISOString()
       };
       users.push(row);
@@ -99,22 +100,22 @@ function createInMemoryPool() {
       return { rows: users.map((u) => ({ employee_code: u.employee_code })) };
     }
 
-    if (/SELECT id, employee_code, name, username, role, phone, active, created_at FROM users ORDER BY id ASC/i.test(normalized)) {
+    if (/SELECT .+ FROM users ORDER BY id ASC/i.test(normalized)) {
       return { rows: [...users].sort((a, b) => a.id - b.id) };
     }
 
-    if (/SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE LOWER\(username\) = LOWER\(\$1\) OR LOWER\(employee_code\)/i.test(normalized)) {
+    if (/SELECT .+ FROM users WHERE LOWER\(username\) = LOWER\(\$1\) OR LOWER\(employee_code\)/i.test(normalized)) {
       const target = String(params[0] || "").toLowerCase();
       const row = users.find((u) => u.username.toLowerCase() === target || u.employee_code.toLowerCase() === target);
       return { rows: row ? [row] : [] };
     }
 
-    if (/SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE id = \$1/i.test(normalized)) {
+    if (/SELECT .+ FROM users WHERE id = \$1/i.test(normalized)) {
       const row = users.find((u) => u.id === Number(params[0]));
       return { rows: row ? [row] : [] };
     }
 
-    if (/SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE LOWER\(employee_code\) = LOWER\(\$1\)/i.test(normalized)) {
+    if (/SELECT .+ FROM users WHERE LOWER\(employee_code\) = LOWER\(\$1\)/i.test(normalized)) {
       const target = String(params[0] || "").toLowerCase();
       const row = users.find((u) => u.employee_code.toLowerCase() === target);
       return { rows: row ? [row] : [] };
@@ -133,11 +134,11 @@ function createInMemoryPool() {
       return { rows: row ? [{ id: row.id }] : [] };
     }
 
-    if (/UPDATE users SET name = \$1, username = \$2, password_hash = \$3, role = \$4, phone = \$5, active = \$6 WHERE id = \$7/i.test(normalized)) {
-      const [name, username, password_hash, role, phone, active, id] = params;
+    if (/UPDATE users SET name = \$1, username = \$2, password_hash = \$3, role = \$4, phone = \$5, active = \$6, joined_date = \$7 WHERE id = \$8/i.test(normalized)) {
+      const [name, username, password_hash, role, phone, active, joined_date, id] = params;
       const idx = users.findIndex((u) => u.id === Number(id));
       if (idx === -1) return { rows: [] };
-      users[idx] = { ...users[idx], name, username, password_hash, role, phone, active };
+      users[idx] = { ...users[idx], name, username, password_hash, role, phone, active, joined_date };
       return { rows: [users[idx]] };
     }
 
@@ -226,11 +227,11 @@ describe("Phase 1 Backend: Auth, Sessions, RBAC, and Audit Log", () => {
   };
 
   before(async () => {
-    if (process.env.DATABASE_URL) {
+    if (process.env.TEST_DATABASE_URL) {
       usingRealPostgres = true;
-      pool = createPool(process.env.DATABASE_URL);
+      pool = createPool(process.env.TEST_DATABASE_URL);
       await runMigrations(pool, path.resolve(__dirname, "../database/migrations"));
-      await pool.query("TRUNCATE sessions, audit_log, users RESTART IDENTITY CASCADE");
+      await pool.query("TRUNCATE sessions, audit_log, attendance_records, fingerprint_templates, users RESTART IDENTITY CASCADE");
     } else {
       pool = createInMemoryPool();
     }

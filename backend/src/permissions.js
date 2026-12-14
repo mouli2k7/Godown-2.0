@@ -1,9 +1,10 @@
-const VALID_ROLES = ["admin", "office", "godown", "delivery", "driver"];
+const VALID_ROLES = ["admin", "office", "godown", "godown_manager", "delivery", "driver"];
 
 const ROLE_LABELS = {
   admin: "Admin",
   office: "Office staff",
   godown: "Godown staff",
+  godown_manager: "Godown manager",
   delivery: "Delivery staff",
   driver: "Driver"
 };
@@ -13,7 +14,10 @@ const ROLE_MODULES = {
     {
       title: "Staff management and attendance",
       phase: "Phase 2",
-      desc: "Register three fingers per employee, run the entrance attendance kiosk, and review working hours for all staff."
+      href: "attendance.html",
+      actionLabel: "Open attendance",
+      status: "Ready",
+      desc: "Enroll three fingers per employee, run the entrance kiosk, approve manual entries, and review working hours."
     },
     {
       title: "Cylinder stock ledger",
@@ -40,14 +44,20 @@ const ROLE_MODULES = {
     {
       title: "My attendance",
       phase: "Phase 2",
-      desc: "Check in and check out at the entrance kiosk and view your own attendance history only."
+      href: "attendance.html",
+      actionLabel: "Open attendance",
+      status: "Ready",
+      desc: "View your own attendance history and enter manual attendance when the scanner fails (pending admin approval)."
     }
   ],
   godown: [
     {
       title: "My attendance",
       phase: "Phase 2",
-      desc: "Check in and check out at the entrance kiosk and view your own attendance history."
+      href: "attendance.html",
+      actionLabel: "Open my attendance",
+      status: "Ready",
+      desc: "View your own check-in, check-out, and working hours."
     },
     {
       title: "Cylinder stock movements",
@@ -65,11 +75,39 @@ const ROLE_MODULES = {
       desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
     }
   ],
+  godown_manager: [
+    {
+      title: "My attendance",
+      phase: "Phase 2",
+      href: "attendance.html",
+      actionLabel: "Open my attendance",
+      status: "Ready",
+      desc: "View your own check-in, check-out, and working hours."
+    },
+    {
+      title: "Cylinder stock ledger and physical counts",
+      phase: "Phase 3",
+      desc: "Manage stock movements, record start/end-of-day physical counts, and classify damaged or missing cylinders."
+    },
+    {
+      title: "Dispatch and return confirmation",
+      phase: "Phase 4",
+      desc: "Record outgoing full cylinders and returned empties/undelivered cylinders verified by the delivery agent's fingerprint."
+    },
+    {
+      title: "Correction requests",
+      phase: "Phase 5",
+      desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
+    }
+  ],
   delivery: [
     {
       title: "My attendance",
       phase: "Phase 2",
-      desc: "Check in and check out at the entrance kiosk and view your own attendance history."
+      href: "attendance.html",
+      actionLabel: "Open my attendance",
+      status: "Ready",
+      desc: "View your own check-in, check-out, and working hours."
     },
     {
       title: "My trips and deliveries",
@@ -81,7 +119,10 @@ const ROLE_MODULES = {
     {
       title: "My attendance",
       phase: "Phase 2",
-      desc: "Check in and check out at the entrance kiosk and view your own attendance history."
+      href: "attendance.html",
+      actionLabel: "Open my attendance",
+      status: "Ready",
+      desc: "View your own check-in, check-out, and working hours."
     }
   ]
 };

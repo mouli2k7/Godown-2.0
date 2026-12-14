@@ -4,9 +4,14 @@ const { requireRole } = require("../middleware/auth");
 const { isValidRole, getRoleLabel } = require("../permissions");
 const { insertAuditLog } = require("../services/auditService");
 const { deleteUserSessions } = require("../services/sessionService");
-const { toSafeUser } = require("./auth");
+const { toSafeUser, SAFE_USER_SELECT_COLS, findUserByParam } = require("../services/userService");
+const { getIstDateString, formatDateOnly } = require("../utils/dateIst");
 
 const BCRYPT_ROUNDS = 10;
+
+function isValidDateString(val) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(val || "").trim());
+}
 
 async function generateNextEmployeeCode(client) {
   const result = await client.query("SELECT employee_code FROM users");
@@ -21,22 +26,6 @@ async function generateNextEmployeeCode(client) {
   return `EMP-${String(maxNum + 1).padStart(3, "0")}`;
 }
 
-async function findUserByParam(client, idParam) {
-  const raw = String(idParam || "").trim();
-  if (/^\d+$/.test(raw)) {
-    const byId = await client.query(
-      "SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE id = $1",
-      [Number(raw)]
-    );
-    if (byId.rows.length > 0) return byId.rows[0];
-  }
-  const byCode = await client.query(
-    "SELECT id, employee_code, name, username, password_hash, role, phone, active, created_at FROM users WHERE LOWER(employee_code) = LOWER($1)",
-    [raw]
-  );
-  return byCode.rows[0] || null;
-}
-
 function createUsersRouter({ pool }) {
   const router = express.Router();
 
@@ -45,7 +34,7 @@ function createUsersRouter({ pool }) {
   router.get("/", async (req, res, next) => {
     try {
       const result = await pool.query(
-        `SELECT id, employee_code, name, username, role, phone, active, created_at
+        `SELECT ${SAFE_USER_SELECT_COLS}
          FROM users
          ORDER BY id ASC`
       );
@@ -62,6 +51,7 @@ function createUsersRouter({ pool }) {
     const role = String(req.body.role || "").trim();
     const phone = String(req.body.phone || "").trim();
     const active = req.body.active !== false;
+    const joinedDate = req.body.joinedDate ? String(req.body.joinedDate).trim() : getIstDateString();
 
     if (!name) {
       return res.status(400).json({ error: "Enter the employee full name." });
@@ -74,6 +64,9 @@ function createUsersRouter({ pool }) {
     }
     if (!isValidRole(role)) {
       return res.status(400).json({ error: "Select a valid role." });
+    }
+    if (!isValidDateString(joinedDate)) {
+      return res.status(400).json({ error: "Enter a valid joined date (YYYY-MM-DD)." });
     }
 
     const client = await pool.connect();
@@ -93,10 +86,10 @@ function createUsersRouter({ pool }) {
       const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
       const inserted = await client.query(
-        `INSERT INTO users (employee_code, name, username, password_hash, role, phone, active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING id, employee_code, name, username, role, phone, active, created_at`,
-        [employeeCode, name, username, passwordHash, role, phone, active]
+        `INSERT INTO users (employee_code, name, username, password_hash, role, phone, active, joined_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING ${SAFE_USER_SELECT_COLS}`,
+        [employeeCode, name, username, passwordHash, role, phone, active, joinedDate]
       );
 
       const created = inserted.rows[0];
@@ -139,6 +132,8 @@ function createUsersRouter({ pool }) {
       const nextPhone = req.body.phone !== undefined ? String(req.body.phone).trim() : (current.phone || "");
       const nextActive = typeof req.body.active === "boolean" ? req.body.active : current.active;
       const nextPassword = req.body.password !== undefined ? String(req.body.password) : "";
+      const currentJoined = formatDateOnly(current.joined_date || current.created_at);
+      const nextJoined = req.body.joinedDate !== undefined ? String(req.body.joinedDate).trim() : currentJoined;
 
       if (!nextName) {
         await client.query("ROLLBACK");
@@ -155,6 +150,10 @@ function createUsersRouter({ pool }) {
       if (nextPassword && nextPassword.length < 6) {
         await client.query("ROLLBACK");
         return res.status(400).json({ error: "New password must be at least 6 characters." });
+      }
+      if (!isValidDateString(nextJoined)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a valid joined date (YYYY-MM-DD)." });
       }
 
       if (current.id === req.user.id && (!nextActive || nextRole !== "admin")) {
@@ -194,6 +193,10 @@ function createUsersRouter({ pool }) {
         oldChanges.push(`Phone: ${current.phone || "None"}`);
         newChanges.push(`Phone: ${nextPhone || "None"}`);
       }
+      if (currentJoined !== nextJoined) {
+        oldChanges.push(`Joined: ${currentJoined}`);
+        newChanges.push(`Joined: ${nextJoined}`);
+      }
       if (current.active !== nextActive) {
         oldChanges.push(`Status: ${current.active ? "Active" : "Inactive"}`);
         newChanges.push(`Status: ${nextActive ? "Active" : "Inactive"}`);
@@ -212,10 +215,10 @@ function createUsersRouter({ pool }) {
 
       const updatedResult = await client.query(
         `UPDATE users
-         SET name = $1, username = $2, password_hash = $3, role = $4, phone = $5, active = $6
-         WHERE id = $7
-         RETURNING id, employee_code, name, username, role, phone, active, created_at`,
-        [nextName, nextUsername, passwordHash, nextRole, nextPhone, nextActive, current.id]
+         SET name = $1, username = $2, password_hash = $3, role = $4, phone = $5, active = $6, joined_date = $7
+         WHERE id = $8
+         RETURNING ${SAFE_USER_SELECT_COLS}`,
+        [nextName, nextUsername, passwordHash, nextRole, nextPhone, nextActive, nextJoined, current.id]
       );
 
       const updated = updatedResult.rows[0];

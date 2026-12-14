@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { formatDateOnly } = require("../utils/dateIst");
 
 function hashSessionToken(rawToken, secret) {
   return crypto
@@ -27,7 +28,7 @@ async function findSessionUser(pool, rawToken, secret) {
   }
   const sid = hashSessionToken(rawToken, secret);
   const result = await pool.query(
-    `SELECT u.id, u.employee_code, u.name, u.username, u.role, u.phone, u.active, u.created_at
+    `SELECT u.id, u.employee_code, u.name, u.username, u.role, u.phone, u.active, u.joined_date, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.sid = $1
@@ -43,12 +44,14 @@ async function findSessionUser(pool, rawToken, secret) {
   const row = result.rows[0];
   return {
     id: row.id,
+    dbId: row.id,
     employeeCode: row.employee_code,
     name: row.name,
     username: row.username,
     role: row.role,
     phone: row.phone || "",
     active: row.active,
+    joinedDate: formatDateOnly(row.joined_date || row.created_at),
     createdAt: row.created_at
   };
 }

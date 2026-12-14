@@ -8,6 +8,14 @@
       '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>',
     staff:
       '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>',
+    "staff-profile":
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>',
+    "finger-enrollment":
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"></path><path d="M14 13.12c0 2.38 0 6.38-1 8.88"></path><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"></path><path d="M2 12a10 10 0 0 1 18-6"></path><path d="M2 16h.01"></path><path d="M21.8 16c.2-2 .131-5.354 0-6"></path><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"></path><path d="M8.65 22c.21-.66.45-1.32.57-2"></path><path d="M9 6.8a6 6 0 0 1 9 5.2v2"></path></svg>',
+    "attendance-kiosk":
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>',
+    attendance:
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>',
     "audit-log":
       '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>',
     info:
@@ -62,6 +70,30 @@
     } catch (err) {
       return "Today (IST)";
     }
+  }
+
+  function formatIstTime(isoString) {
+    if (!isoString) return "—";
+    var date = new Date(isoString);
+    if (isNaN(date.getTime())) return "—";
+    try {
+      return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false
+      }).format(date) + " IST";
+    } catch (err) {
+      return String(isoString);
+    }
+  }
+
+  function formatDuration(minutes) {
+    if (minutes === null || minutes === undefined || isNaN(minutes)) return "—";
+    var mins = Math.max(0, Math.round(Number(minutes)));
+    var hrs = Math.floor(mins / 60);
+    var rem = mins % 60;
+    return hrs + "h " + String(rem).padStart(2, "0") + "m";
   }
 
   function ensureToastRegion() {
@@ -233,7 +265,7 @@
       "</div>" +
       "<p>You do not have permission to open this page under the " +
       escapeHtml(roleLabel) +
-      " role. Only an Administrator can view staff accounts and the audit log.</p>" +
+      " role.</p>" +
       '<div class="cluster">' +
       '<a class="btn btn-primary" href="dashboard.html">Go to daily overview</a>' +
       '<a class="btn btn-secondary" href="login.html">Switch account on login page</a>' +
@@ -284,7 +316,7 @@
       if (topbarRoot) {
         var roleSwitcherMarkup = "";
         if (!serverMode) {
-          var roleOptions = ["admin", "office", "godown", "delivery", "driver"]
+          var roleOptions = ["admin", "office", "godown", "godown_manager", "delivery", "driver"]
             .map(function (key) {
               var selected = context.effectiveRole === key ? " selected" : "";
               return (
@@ -439,7 +471,9 @@
     ICONS: ICONS,
     escapeHtml: escapeHtml,
     formatIstTimestamp: formatIstTimestamp,
+    formatIstTime: formatIstTime,
     formatTodayIst: formatTodayIst,
+    formatDuration: formatDuration,
     showToast: showToast,
     showConfirmDialog: showConfirmDialog,
     renderPrototypeStrip: renderPrototypeStrip,

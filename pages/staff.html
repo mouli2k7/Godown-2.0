@@ -83,11 +83,16 @@
           '<select id="staff-role" class="field-control">' +
           '<option value="delivery">Delivery staff</option>' +
           '<option value="godown">Godown staff</option>' +
+          '<option value="godown_manager">Godown manager</option>' +
           '<option value="driver">Driver</option>' +
           '<option value="office">Office staff</option>' +
           '<option value="admin">Admin</option>' +
           "</select>" +
           '<span class="field-help">Role determines which menus and records the employee can open.</span>' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-joined">Joined date</label>' +
+          '<input id="staff-joined" class="field-control" type="date">' +
           "</div>" +
           '<div class="field">' +
           '<label class="field-label" for="staff-phone">Phone number <span class="field-optional">(optional)</span></label>' +
@@ -113,6 +118,7 @@
           '<option value="admin">Admin</option>' +
           '<option value="office">Office staff</option>' +
           '<option value="godown">Godown staff</option>' +
+          '<option value="godown_manager">Godown manager</option>' +
           '<option value="delivery">Delivery staff</option>' +
           '<option value="driver">Driver</option>' +
           "</select>" +
@@ -141,6 +147,7 @@
         var passwordInput = document.getElementById("staff-password");
         var passwordHelp = document.getElementById("staff-password-help");
         var roleInput = document.getElementById("staff-role");
+        var joinedInput = document.getElementById("staff-joined");
         var phoneInput = document.getElementById("staff-phone");
         var saveBtn = document.getElementById("save-staff-btn");
 
@@ -163,6 +170,7 @@
             nameInput.value = employee.name || "";
             usernameInput.value = employee.username || "";
             roleInput.value = employee.role || "delivery";
+            joinedInput.value = employee.joinedDate || "";
             phoneInput.value = employee.phone || "";
             if (serverMode) {
               passwordLabel.innerHTML = 'New password <span class="field-optional">(optional)</span>';
@@ -176,6 +184,7 @@
             nameInput.value = "";
             usernameInput.value = "";
             roleInput.value = "delivery";
+            joinedInput.value = new Date().toISOString().slice(0, 10);
             phoneInput.value = "";
             if (serverMode) {
               passwordLabel.textContent = "Password";
@@ -207,6 +216,7 @@
             name: nameInput.value,
             username: usernameInput.value,
             role: roleInput.value,
+            joinedDate: joinedInput.value,
             phone: phoneInput.value
           };
           if (serverMode && passwordInput.value) {
@@ -289,13 +299,15 @@
                 return (
                   "<tr>" +
                   "<td>" + esc(emp.id) + "</td>" +
-                  '<td data-label="Name"><strong>' + esc(emp.name) + "</strong></td>" +
+                  '<td data-label="Name"><strong><a href="staff-profile.html?id=' + encodeURIComponent(emp.id) + '">' + esc(emp.name) + "</a></strong></td>" +
                   '<td data-label="Username">' + esc(emp.username || "—") + "</td>" +
                   '<td data-label="Role"><span class="' + roleClass + '">' + esc(window.HPG_AUTH.getRoleLabel(emp.role)) + "</span></td>" +
+                  '<td data-label="Joined" class="tabular-nums">' + esc(emp.joinedDate || "—") + "</td>" +
                   '<td data-label="Phone" class="tabular-nums">' + esc(emp.phone || "—") + "</td>" +
                   '<td data-label="Status">' + statusBadge + "</td>" +
                   '<td data-label="Actions">' +
                   '<div class="cluster">' +
+                  '<a class="btn btn-secondary" href="finger-enrollment.html?id=' + encodeURIComponent(emp.id) + '">Fingers</a>' +
                   '<button type="button" class="btn btn-secondary" data-edit-id="' + esc(emp.id) + '">Edit</button>' +
                   toggleAction +
                   "</div>" +
@@ -314,6 +326,7 @@
               '<th scope="col">Full name</th>' +
               '<th scope="col">Username</th>' +
               '<th scope="col">Role</th>' +
+              '<th scope="col">Joined</th>' +
               '<th scope="col">Phone</th>' +
               '<th scope="col">Status</th>' +
               '<th scope="col">Actions</th>' +

@@ -10,19 +10,25 @@
       key: "admin",
       label: "Admin",
       sampleEmployeeId: "EMP-001",
-      description: "Full access to staff accounts, audit log, approvals, and daily reports."
+      description: "Full access to staff profiles, finger enrollment, attendance approvals, and audit log."
     },
     office: {
       key: "office",
       label: "Office staff",
       sampleEmployeeId: "EMP-002",
-      description: "View own attendance only."
+      description: "Own attendance, kiosk operation, and manual attendance entry on scanner failure (pending admin approval)."
     },
     godown: {
       key: "godown",
       label: "Godown staff",
       sampleEmployeeId: "EMP-003",
       description: "Own attendance, cylinder movements, dispatches/returns, and correction requests."
+    },
+    godown_manager: {
+      key: "godown_manager",
+      label: "Godown manager",
+      sampleEmployeeId: "EMP-008",
+      description: "Own attendance, godown stock management, physical counts, and damaged/missing classification."
     },
     delivery: {
       key: "delivery",
@@ -39,8 +45,12 @@
   };
 
   var PAGE_PERMISSIONS = {
-    dashboard: ["admin", "office", "godown", "delivery", "driver"],
+    dashboard: ["admin", "office", "godown", "godown_manager", "delivery", "driver"],
     staff: ["admin"],
+    "staff-profile": ["admin", "office", "godown", "godown_manager", "delivery", "driver"],
+    "finger-enrollment": ["admin"],
+    "attendance-kiosk": ["admin", "office"],
+    attendance: ["admin", "office", "godown", "godown_manager", "delivery", "driver"],
     "audit-log": ["admin"]
   };
 
@@ -49,13 +59,37 @@
       pageKey: "dashboard",
       label: "Daily overview",
       href: "dashboard.html",
-      roles: ["admin", "office", "godown", "delivery", "driver"]
+      roles: ["admin", "office", "godown", "godown_manager", "delivery", "driver"]
+    },
+    {
+      pageKey: "attendance",
+      label: "Attendance",
+      href: "attendance.html",
+      roles: ["admin", "office", "godown", "godown_manager", "delivery", "driver"]
+    },
+    {
+      pageKey: "attendance-kiosk",
+      label: "Attendance kiosk",
+      href: "attendance-kiosk.html",
+      roles: ["admin", "office"]
     },
     {
       pageKey: "staff",
       label: "Staff accounts",
       href: "staff.html",
       roles: ["admin"]
+    },
+    {
+      pageKey: "finger-enrollment",
+      label: "Finger enrollment",
+      href: "finger-enrollment.html",
+      roles: ["admin"]
+    },
+    {
+      pageKey: "staff-profile",
+      label: "My profile",
+      href: "staff-profile.html",
+      roles: ["office", "godown", "godown_manager", "delivery", "driver"]
     },
     {
       pageKey: "audit-log",

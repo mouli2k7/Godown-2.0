@@ -150,7 +150,7 @@
         sampleSection.classList.remove("is-hidden");
 
         var sampleList = document.getElementById("sample-accounts-list");
-        var rolesOrder = ["admin", "office", "godown", "delivery", "driver"];
+        var rolesOrder = ["admin", "office", "godown", "godown_manager", "delivery", "driver"];
 
         rolesOrder.forEach(function (roleKey) {
           var meta = window.HPG_AUTH.ROLES[roleKey];

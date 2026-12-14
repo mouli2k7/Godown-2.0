@@ -22,6 +22,7 @@ window.HPG_SEED = {
       phone: "9848011001",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-15",
       createdAt: "2026-10-15T09:00:00+05:30"
     },
     {
@@ -34,6 +35,7 @@ window.HPG_SEED = {
       phone: "9848011002",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-15",
       createdAt: "2026-10-15T09:15:00+05:30"
     },
     {
@@ -46,6 +48,7 @@ window.HPG_SEED = {
       phone: "9848011003",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-16",
       createdAt: "2026-10-16T08:30:00+05:30"
     },
     {
@@ -58,6 +61,7 @@ window.HPG_SEED = {
       phone: "9848011004",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-16",
       createdAt: "2026-10-16T08:45:00+05:30"
     },
     {
@@ -70,6 +74,7 @@ window.HPG_SEED = {
       phone: "9848011005",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-18",
       createdAt: "2026-10-18T09:00:00+05:30"
     },
     {
@@ -82,6 +87,7 @@ window.HPG_SEED = {
       phone: "9848011006",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-20",
       createdAt: "2026-10-20T09:00:00+05:30"
     },
     {
@@ -94,18 +100,20 @@ window.HPG_SEED = {
       phone: "9848011007",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-10-22",
       createdAt: "2026-10-22T07:30:00+05:30"
     },
     {
       id: "EMP-008",
       employeeCode: "EMP-008",
       name: "Prakash Reddy",
-      username: "godown2",
+      username: "godownmgr",
       initials: "PR",
-      role: "godown",
+      role: "godown_manager",
       phone: "9848011008",
       passcode: "1234",
       active: true,
+      joinedDate: "2026-11-01",
       createdAt: "2026-11-01T08:00:00+05:30"
     },
     {
@@ -118,7 +126,74 @@ window.HPG_SEED = {
       phone: "9848011009",
       passcode: "1234",
       active: false,
+      joinedDate: "2026-10-18",
       createdAt: "2026-10-18T10:00:00+05:30"
+    }
+  ],
+
+  fingers: {
+    "EMP-001": ["thumb", "index", "middle"],
+    "EMP-003": ["thumb", "index", "middle"],
+    "EMP-004": ["thumb", "index"],
+    "EMP-007": ["thumb"]
+  },
+
+  attendance: [
+    {
+      id: 1,
+      employeeCode: "EMP-004",
+      employeeName: "Ramesh Kumar",
+      role: "delivery",
+      attendanceDate: "2026-12-12",
+      checkInAt: "2026-12-12T03:40:00Z",
+      checkOutAt: "2026-12-12T12:45:00Z",
+      durationMinutes: 545,
+      method: "scanner",
+      checkOutMethod: "scanner",
+      verificationResult: "matched",
+      approvalStatus: "approved",
+      status: "present",
+      enteredByAdmin: false,
+      entryReason: "",
+      checkOutReason: ""
+    },
+    {
+      id: 2,
+      employeeCode: "EMP-003",
+      employeeName: "Mohan Rao",
+      role: "godown",
+      attendanceDate: "2026-12-12",
+      checkInAt: "2026-12-12T03:05:00Z",
+      checkOutAt: null,
+      durationMinutes: null,
+      method: "scanner",
+      checkOutMethod: null,
+      verificationResult: "matched",
+      approvalStatus: "approved",
+      status: "incomplete",
+      enteredByAdmin: false,
+      entryReason: "",
+      checkOutReason: ""
+    },
+    {
+      id: 3,
+      employeeCode: "EMP-007",
+      employeeName: "Srinivasulu G",
+      role: "driver",
+      attendanceDate: "2026-12-12",
+      checkInAt: "2026-12-12T02:30:00Z",
+      checkOutAt: "2026-12-12T11:30:00Z",
+      durationMinutes: 540,
+      method: "manual",
+      checkOutMethod: "manual",
+      verificationResult: "manual_entry",
+      approvalStatus: "pending",
+      status: "pending",
+      enteredByName: "Lakshmi Narayana",
+      enteredAt: "2026-12-12T11:35:00Z",
+      entryReason: "Entrance scanner USB disconnected during morning arrival.",
+      enteredByAdmin: false,
+      checkOutReason: ""
     }
   ],
 
@@ -145,9 +220,9 @@ window.HPG_SEED = {
       action: "role_changed",
       targetType: "employee",
       targetId: "EMP-008",
-      oldValue: "Role: Delivery staff",
-      newValue: "Role: Godown staff",
-      summary: "Changed role for Prakash Reddy from Delivery staff to Godown staff."
+      oldValue: "Role: Godown staff",
+      newValue: "Role: Godown manager",
+      summary: "Changed role for Prakash Reddy from Godown staff to Godown manager."
     },
     {
       id: "AUD-0003",
@@ -172,7 +247,7 @@ window.HPG_SEED = {
       targetType: "employee",
       targetId: "EMP-008",
       oldValue: "None",
-      newValue: "Prakash Reddy (godown2, Delivery staff)",
+      newValue: "Prakash Reddy (godownmgr, Godown manager)",
       summary: "Created staff account EMP-008 for Prakash Reddy."
     },
     {

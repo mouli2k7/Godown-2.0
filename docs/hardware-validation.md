@@ -1,39 +1,57 @@
-# Hardware & Stack Validation Findings (Starter)
+# Hardware & Stack Validation Findings
 
 > **Source:** [README.md Phase 0 Hardware Questions](../README.md#hardware-questions-to-answer) and [Open Questions](../README.md#open-questions).  
-> **Rule:** Neither the fingerprint scanner nor the backend/database/hosting stack is selected yet (**TBD**). This file tracks what must be validated with real hardware and owner decisions before Phase 7 production integration.
+> **Rule:** The fingerprint scanner model/SDK is **not selected yet (TBD)**. Real hardware integration (`SCANNER_MODE=device`) is **not implemented** and will only be added after these questions are settled.
 
 ---
 
-## 1. Fingerprint Scanner Questions (All TBD)
+## 1. Scanner Mode Configuration (`SCANNER_MODE`)
+
+Configured in `.env` (and `.env.example`):
+
+| `SCANNER_MODE` | Behavior | Allowed in `NODE_ENV=production`? |
+|---|---|---|
+| `none` *(default)* | `enroll()` and `identify()` fail with `"Fingerprint scanner not available..."`. Nothing is saved; UI shows manual attendance guidance and a **Check scanner again** button. | Yes |
+| `simulator` | For development and demos only. Every enrollment/kiosk screen shows `"Simulated scanner. Not real fingerprints."` and tags database rows with `is_simulated = TRUE`. | **No** (server refuses to start) |
+| `device` *(reserved)* | Reserved for the real scanner adapter after hardware validation. Currently reports `"not implemented"` and saves nothing. | Yes (once implemented) |
+
+To preview or remove any simulator-created templates or attendance rows from PostgreSQL:
+```bash
+npm run cleanup:simulator              # Dry run: lists rows that would be deleted
+npm run cleanup:simulator -- --confirm # Deletes rows where is_simulated = TRUE
+```
+
+---
+
+## 2. Fingerprint Scanner Questions (All TBD)
 
 | # | Question | Status | Why it matters |
 |---|---|---|---|
 | 1 | Which fingerprint scanner model and SDK will be used? | **TBD** | Determines driver/OS support and matching accuracy in godown conditions (dust, moisture, speed). |
 | 2 | Can it enroll and identify **3 fingers per employee** (thumb, index, middle)? | **TBD (Hardware validation required)** | Any one of the 3 registered fingers must work for attendance and dispatch/return confirmation. |
-| 3 | How does the scanner communicate with the web application? | **TBD** | Determines whether a browser API (e.g., WebUSB/WebHID) works directly or a local service is needed. |
+| 3 | How does the scanner communicate with the web application? | **TBD** | Determines whether a browser API works directly or a local helper service is needed. |
 | 4 | Does it support secure matching and storage of **protected templates** rather than raw images? | **TBD** | Required by Core Principle / privacy guidelines to protect employee biometric data. |
 | 5 | Can a web page talk to the scanner directly, or is a small **local helper program** required on the connected PC/tablet? | **TBD (Hardware validation required)** | Directly affects hosting setup, entrance kiosk hardware choice, and godown phone/PC workflow. |
 
 ---
 
-## 2. Kiosk & Godown Hardware Context (From DESIGN.md & README)
+## 3. Kiosk & Environment Context (Owner Confirmed)
 
-- **Entrance attendance kiosk:** Assumed to be a 10-inch tablet in landscape or a PC monitor with the scanner attached (**TBD**).
-- **Godown dispatch/return:** Godown and delivery staff operate primarily on phones/tablets (`360 px`–`768 px`), often standing or moving quickly. If the scanner plugs only into a godown PC or tablet via USB, the confirmation station layout must account for that physical setup.
-- **Internet reliability:** Godown internet may be unreliable; offline runtime assets are bundled in the prototype, and live failure handling during transactions is **TBD**.
-
----
-
-## 3. Backend, Database, and Hosting Stack (Deferred)
-
-Per owner instruction and README v1.1:
-- **Prototype Phases 0–6:** Plain HTML, CSS, and JavaScript (`localStorage` via `assets/js/api.js` + `scanner-sim.js`). No database or backend server required yet.
-- **Production Stack (Backend, Database, Hosting):** **TBD** — to be selected by the owner once prototype screens are validated or when database persistence is ready to be added.
+- **Office network & devices:** Wi-Fi covers the office. Staff use both phones and PCs.
+- **Entrance attendance kiosk:** A **PC with the scanner** is an option for the entrance attendance kiosk (`pages/attendance-kiosk.html`).
+- **Godown dispatch/return:** Godown and delivery staff operate primarily on phones/tablets (`360 px`–`768 px`).
+- **Internet reliability:** Live offline failure handling during transactions is **TBD**.
 
 ---
 
-## 4. Validation Checklist Before Live Pilot (Phase 7)
+## 4. Production Stack Status
+
+- **Backend & Database:** Selected — **Node.js, Express, and PostgreSQL**.
+- **Hosting service:** **TBD**.
+
+---
+
+## 5. Validation Checklist Before Implementing `SCANNER_MODE=device`
 
 - [ ] Test candidate scanner model with multiple staff members (dry, dusty, and damp fingers).
 - [ ] Verify 1:N identification speed (~20 employees × 3 fingers = up to 60 templates).

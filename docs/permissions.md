@@ -48,11 +48,17 @@
 
 ---
 
-## 4. Phase 1 Server & Page Access Enforcement (Currently Active)
+## 4. Phase 1 & Phase 2 Server & Page Access Enforcement (Currently Active)
 
-| Route / Endpoint | Admin | Office Staff | Godown Staff | Delivery Staff | Driver | Unauthenticated |
-|---|---|---|---|---|---|---|
-| `GET /pages/login.html`, `POST /api/auth/login`, `POST /api/auth/logout` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `GET /pages/dashboard.html`, `GET /api/dashboard`, `GET /api/auth/me` | Yes | Yes (own attendance view) | Yes | Yes | Yes | `401` |
-| `GET /pages/staff.html`, `/api/users/*` | Yes | `403` | `403` | `403` | `403` | `401` |
-| `GET /pages/audit-log.html`, `GET /api/audit-log` | Yes | `403` | `403` | `403` | `403` | `401` |
+| Route / Endpoint | Admin | Office Staff | Godown Staff | Godown Manager | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|---|
+| `GET /pages/login.html`, `POST /api/auth/login`, `POST /api/auth/logout` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| `GET /pages/dashboard.html`, `GET /api/dashboard`, `GET /api/auth/me` | Yes | Yes | Yes | Yes | Yes | Yes | `401` |
+| `GET /pages/staff.html`, `/api/users/*` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/staff-profile.html`, `GET /api/employees/:id/profile` | All profiles | Own only (`403` others) | Own only (`403` others) | Own only (`403` others) | Own only (`403` others) | Own only (`403` others) | `401` |
+| `GET /pages/finger-enrollment.html`, `/api/employees/:id/fingers` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/attendance-kiosk.html`, `POST /api/attendance/scan`, `GET /api/attendance/today`, `GET /api/employees/kiosk-directory` | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/attendance.html`, `GET /api/attendance` | All staff | Own only (`403` others) | Own only (`403` others) | Own only (`403` others) | Own only (`403` others) | Own only (`403` others) | `401` |
+| `POST /api/attendance/manual` (scanner failure entry) | Yes (approved) | Yes (`pending`) | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/attendance/:id/checkout`, `POST /api/attendance/:id/approve`, `POST /api/attendance/:id/reject` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/audit-log.html`, `GET /api/audit-log` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |

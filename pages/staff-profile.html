@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Staff profile — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .profile-meta-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
+    }
+
+    @media (min-width: 640px) {
+      .profile-meta-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    .finger-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
+    }
+
+    @media (min-width: 640px) {
+      .finger-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var FINGER_NAMES = { thumb: "Thumb", index: "Index", middle: "Middle" };
+
+      window.HPG_UI.initShell({
+        pageKey: "staff-profile",
+        pageTitle: "Staff profile"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var ctx = shell.context;
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+        var params = new URLSearchParams(window.location.search);
+        var requestedId = params.get("id") || ctx.effectiveUser.id;
+        var isAdmin = ctx.effectiveRole === "admin";
+
+        if (!isAdmin && requestedId.toLowerCase() !== String(ctx.effectiveUser.id).toLowerCase()) {
+          root.innerHTML =
+            '<div class="panel no-access-panel stack-4">' +
+            "<h1>No access</h1>" +
+            "<p>You may only view your own staff profile.</p>" +
+            '<a class="btn btn-primary" href="staff-profile.html">Open my profile</a>' +
+            "</div>";
+          return;
+        }
+
+        window.HPG_API.getEmployeeProfile(requestedId).then(function (res) {
+          if (!res.ok) {
+            root.innerHTML =
+              '<div class="panel no-access-panel stack-4">' +
+              "<h1>Profile unavailable</h1>" +
+              "<p>" + esc(res.error || "Could not load employee profile.") + "</p>" +
+              '<a class="btn btn-primary" href="dashboard.html">Go to daily overview</a>' +
+              "</div>";
+            return;
+          }
+
+          var emp = res.data.employee;
+          var fingers = res.data.fingers || [];
+          var recent = res.data.recentAttendance || [];
+
+          var statusBadge = emp.active
+            ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Active</span>"
+            : '<span class="badge badge-error">' + window.HPG_UI.ICONS.cross + "Inactive</span>";
+
+          var actionsHtml = isAdmin
+            ? '<a class="btn btn-primary" href="finger-enrollment.html?id=' + encodeURIComponent(emp.id) + '">Manage finger enrollment</a>' +
+              '<a class="btn btn-secondary" href="staff.html">All staff</a>'
+            : '<a class="btn btn-secondary" href="attendance.html">Full attendance history</a>';
+
+          var fingersHtml = fingers
+            .map(function (f) {
+              var badge = f.enrolled
+                ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Enrolled</span>"
+                : '<span class="badge badge-pending">Not enrolled</span>';
+              var detail = f.enrolled && f.enrolledAt
+                ? '<span class="type-caption">Enrolled ' + esc(window.HPG_UI.formatIstTimestamp(f.enrolledAt)) + "</span>"
+                : '<span class="type-caption">No protected template saved yet.</span>';
+
+              return (
+                '<div class="panel stack-2">' +
+                '<div class="cluster" style="justify-content: space-between;">' +
+                "<h3>" + esc(FINGER_NAMES[f.fingerPosition] || f.fingerPosition) + " finger</h3>" +
+                badge +
+                "</div>" +
+                detail +
+                "</div>"
+              );
+            })
+            .join("");
+
+          var attendanceHtml = "";
+          if (recent.length === 0) {
+            attendanceHtml =
+              '<div class="empty-state">' +
+              "<p>No attendance records yet for " + esc(emp.name) + ".</p>" +
+              "</div>";
+          } else {
+            var rows = recent
+              .map(function (r) {
+                var statusBadgeMap = {
+                  present: '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Present</span>",
+                  incomplete: '<span class="badge badge-pending">Incomplete</span>',
+                  pending: '<span class="badge badge-pending">Pending approval</span>',
+                  rejected: '<span class="badge badge-error">' + window.HPG_UI.ICONS.cross + "Rejected</span>"
+                };
+                var methodText = r.enteredByAdmin
+                  ? "Entered by admin"
+                  : (r.method === "manual" ? "Manual" : "Scanner");
+
+                return (
+                  "<tr>" +
+                  "<td>" + esc(r.attendanceDate) + "</td>" +
+                  '<td data-label="Check-in" class="tabular-nums">' + esc(window.HPG_UI.formatIstTime(r.checkInAt)) + "</td>" +
+                  '<td data-label="Check-out" class="tabular-nums">' + esc(window.HPG_UI.formatIstTime(r.checkOutAt)) + "</td>" +
+                  '<td data-label="Duration" class="num">' + esc(window.HPG_UI.formatDuration(r.durationMinutes)) + "</td>" +
+                  '<td data-label="Method">' + esc(methodText) + "</td>" +
+                  '<td data-label="Status">' + (statusBadgeMap[r.status] || esc(r.status)) + "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            attendanceHtml =
+              '<div class="ledger-wrap">' +
+              '<table class="ledger ledger-responsive">' +
+              '<caption class="ledger-caption">Recent attendance (Asia/Kolkata)</caption>' +
+              "<thead><tr>" +
+              '<th scope="col">Date</th>' +
+              '<th scope="col">Check-in</th>' +
+              '<th scope="col">Check-out</th>' +
+              '<th scope="col" class="num">Duration</th>' +
+              '<th scope="col">Method</th>' +
+              '<th scope="col">Status</th>' +
+              "</tr></thead>" +
+              "<tbody>" + rows + "</tbody>" +
+              "</table>" +
+              "</div>";
+          }
+
+          root.innerHTML =
+            '<div class="page-header">' +
+            "<div>" +
+            "<h1>" + esc(emp.name) + "</h1>" +
+            '<p class="page-subtitle">' + esc(emp.id) + " · " + esc(window.HPG_AUTH.getRoleLabel(emp.role)) + "</p>" +
+            "</div>" +
+            '<div class="page-actions">' + actionsHtml + "</div>" +
+            "</div>" +
+            '<section class="section" aria-labelledby="profile-details-heading">' +
+            '<div class="section-header"><h2 id="profile-details-heading">Employee details</h2></div>' +
+            '<div class="panel profile-meta-grid">' +
+            '<div><div class="type-caption">Staff ID</div><strong>' + esc(emp.id) + "</strong></div>" +
+            '<div><div class="type-caption">Username</div><strong>' + esc(emp.username || "—") + "</strong></div>" +
+            '<div><div class="type-caption">Staff category</div><span class="role-tag">' + esc(window.HPG_AUTH.getRoleLabel(emp.role)) + "</span></div>" +
+            '<div><div class="type-caption">Joined date</div><strong class="tabular-nums">' + esc(emp.joinedDate || "—") + "</strong></div>" +
+            '<div><div class="type-caption">Phone</div><strong class="tabular-nums">' + esc(emp.phone || "—") + "</strong></div>" +
+            '<div><div class="type-caption">Account status</div>' + statusBadge + "</div>" +
+            "</div>" +
+            "</section>" +
+            '<section class="section" aria-labelledby="profile-fingers-heading">' +
+            '<div class="section-header">' +
+            '<h2 id="profile-fingers-heading">Registered fingerprints</h2>' +
+            "<p>Any one of the three enrolled fingers (thumb, index, middle) is accepted at the scanner. Protected templates are stored on the server only.</p>" +
+            "</div>" +
+            '<div class="finger-grid">' + fingersHtml + "</div>" +
+            "</section>" +
+            '<section class="section" aria-labelledby="profile-att-heading">' +
+            '<h2 id="profile-att-heading" class="sr-only">Recent attendance</h2>' +
+            attendanceHtml +
+            "</section>";
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

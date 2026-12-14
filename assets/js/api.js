@@ -8,16 +8,18 @@
   var KEYS = {
     employees: "hpg_employees",
     auditLog: "hpg_audit_log",
+    fingers: "hpg_fingers",
+    attendance: "hpg_attendance",
     session: "hpg_session",
     roleOverride: "hpg_role_override"
   };
 
+  var FINGER_POSITIONS = ["thumb", "index", "middle"];
+  var REPEAT_WINDOW_MS = 60 * 1000;
   var memoryStore = {};
 
   function isServerMode() {
-    if (typeof window === "undefined" || !window.location) {
-      return false;
-    }
+    if (typeof window === "undefined" || !window.location) return false;
     return window.location.protocol === "http:" || window.location.protocol === "https:";
   }
 
@@ -28,9 +30,7 @@
   function readStorage(key) {
     try {
       var raw = window.localStorage.getItem(key);
-      if (raw === null) {
-        return undefined;
-      }
+      if (raw === null) return undefined;
       return JSON.parse(raw);
     } catch (err) {
       return Object.prototype.hasOwnProperty.call(memoryStore, key)
@@ -54,18 +54,16 @@
     try {
       window.localStorage.removeItem(key);
     } catch (err) {
-      // Ignore storage removal errors in restricted environments.
+      // Ignore storage removal errors.
     }
   }
 
   function ensureSeeded() {
-    var seed = window.HPG_SEED || { employees: [], auditLog: [], dealership: {} };
-    if (readStorage(KEYS.employees) === undefined) {
-      writeStorage(KEYS.employees, seed.employees || []);
-    }
-    if (readStorage(KEYS.auditLog) === undefined) {
-      writeStorage(KEYS.auditLog, seed.auditLog || []);
-    }
+    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], dealership: {} };
+    if (readStorage(KEYS.employees) === undefined) writeStorage(KEYS.employees, seed.employees || []);
+    if (readStorage(KEYS.auditLog) === undefined) writeStorage(KEYS.auditLog, seed.auditLog || []);
+    if (readStorage(KEYS.fingers) === undefined) writeStorage(KEYS.fingers, seed.fingers || {});
+    if (readStorage(KEYS.attendance) === undefined) writeStorage(KEYS.attendance, seed.attendance || []);
   }
 
   function makeInitials(name) {
@@ -99,6 +97,20 @@
     return "AUD-" + String(maxNum + 1).padStart(4, "0");
   }
 
+  function getIstDateString(dateInput) {
+    var d = dateInput ? new Date(dateInput) : new Date();
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(d);
+    } catch (err) {
+      return d.toISOString().slice(0, 10);
+    }
+  }
+
   function nowIsoIst() {
     var now = new Date();
     var utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
@@ -118,6 +130,7 @@
     admin: "Admin",
     office: "Office staff",
     godown: "Godown staff",
+    godown_manager: "Godown manager",
     delivery: "Delivery staff",
     driver: "Driver"
   };
@@ -147,13 +160,50 @@
     return clone(record);
   }
 
+  function formatFingerListFromArray(positions) {
+    var set = {};
+    (positions || []).forEach(function (p) { set[p] = true; });
+    return FINGER_POSITIONS.map(function (pos) {
+      return {
+        fingerPosition: pos,
+        enrolled: Boolean(set[pos]),
+        enrolledAt: set[pos] ? "2026-12-12T04:00:00Z" : null
+      };
+    });
+  }
+
+  function summarizeAttendance(records) {
+    var presentCount = 0;
+    var incompleteCount = 0;
+    var pendingCount = 0;
+    var rejectedCount = 0;
+    var totalApprovedMinutes = 0;
+    records.forEach(function (r) {
+      if (r.approvalStatus === "pending") { pendingCount += 1; return; }
+      if (r.approvalStatus === "rejected") { rejectedCount += 1; return; }
+      if (r.status === "present") {
+        presentCount += 1;
+        if (typeof r.durationMinutes === "number" && r.durationMinutes >= 0) {
+          totalApprovedMinutes += r.durationMinutes;
+        }
+      } else if (r.status === "incomplete") {
+        incompleteCount += 1;
+      }
+    });
+    return {
+      presentCount: presentCount,
+      incompleteCount: incompleteCount,
+      pendingCount: pendingCount,
+      rejectedCount: rejectedCount,
+      totalApprovedMinutes: totalApprovedMinutes
+    };
+  }
+
   function apiFetch(url, options) {
     var opts = Object.assign({ credentials: "same-origin" }, options || {});
     opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
     return window.fetch(url, opts).then(function (response) {
-      return response.json().catch(function () {
-        return {};
-      }).then(function (data) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
         return { status: response.status, ok: response.ok, data: data };
       });
     });
@@ -174,14 +224,11 @@
     getCurrentUser: function () {
       if (isServerMode()) {
         return apiFetch("/api/auth/me", { method: "GET" }).then(function (res) {
-          if (!res.ok) return null;
-          return res.data.user || null;
+          return res.ok ? (res.data.user || null) : null;
         });
       }
       var session = readStorage(KEYS.session);
-      if (session && session.signedOut) {
-        return Promise.resolve(null);
-      }
+      if (session && session.signedOut) return Promise.resolve(null);
       var targetId = (session && session.employeeId) || "EMP-001";
       return this.getEmployeeById(targetId).then(function (emp) {
         return emp && emp.active ? emp : null;
@@ -194,9 +241,7 @@
           method: "POST",
           body: JSON.stringify({ username: identifier, password: password })
         }).then(function (res) {
-          if (!res.ok) {
-            return { ok: false, status: res.status, error: res.data.error || "Sign in failed." };
-          }
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Sign in failed." };
           return { ok: true, employee: res.data.user };
         });
       }
@@ -232,9 +277,7 @@
 
     logout: function () {
       if (isServerMode()) {
-        return apiFetch("/api/auth/logout", { method: "POST" }).then(function () {
-          return true;
-        });
+        return apiFetch("/api/auth/logout", { method: "POST" }).then(function () { return true; });
       }
       removeStorage(KEYS.roleOverride);
       writeStorage(KEYS.session, { employeeId: null, signedOut: true });
@@ -260,7 +303,7 @@
             activeStaffCount: activeCount,
             inactiveStaffCount: employees.length - activeCount,
             auditEntryCount: logs.length,
-            definedRolesCount: 5
+            definedRolesCount: 6
           }
         }
       });
@@ -269,8 +312,7 @@
     getEmployees: function () {
       if (isServerMode()) {
         return apiFetch("/api/users", { method: "GET" }).then(function (res) {
-          if (!res.ok) return [];
-          return res.data.employees || [];
+          return res.ok ? (res.data.employees || []) : [];
         });
       }
       ensureSeeded();
@@ -280,9 +322,7 @@
     getEmployeeById: function (id) {
       return this.getEmployees().then(function (list) {
         for (var i = 0; i < list.length; i++) {
-          if (list[i].id === id || list[i].employeeCode === id) {
-            return list[i];
-          }
+          if (list[i].id === id || list[i].employeeCode === id) return list[i];
         }
         return null;
       });
@@ -290,10 +330,7 @@
 
     createEmployee: function (input, actor) {
       if (isServerMode()) {
-        return apiFetch("/api/users", {
-          method: "POST",
-          body: JSON.stringify(input)
-        }).then(function (res) {
+        return apiFetch("/api/users", { method: "POST", body: JSON.stringify(input) }).then(function (res) {
           if (!res.ok) return { ok: false, error: res.data.error || "Could not create staff account." };
           return { ok: true, employee: res.data.employee };
         });
@@ -306,6 +343,7 @@
       var cleanPhone = String(input.phone || "").trim();
       var role = input.role;
       var active = input.active !== false;
+      var joinedDate = input.joinedDate || getIstDateString();
 
       if (!cleanName) return Promise.resolve({ ok: false, error: "Enter the employee full name." });
       if (!cleanUsername || cleanUsername.length < 3 || /\s/.test(cleanUsername)) {
@@ -330,6 +368,7 @@
         phone: cleanPhone,
         passcode: input.password || "1234",
         active: active,
+        joinedDate: joinedDate,
         createdAt: nowIsoIst()
       };
 
@@ -366,10 +405,7 @@
       var list = readStorage(KEYS.employees) || [];
       var idx = -1;
       for (var i = 0; i < list.length; i++) {
-        if (list[i].id === id) {
-          idx = i;
-          break;
-        }
+        if (list[i].id === id) { idx = i; break; }
       }
       if (idx === -1) return Promise.resolve({ ok: false, error: "Staff record was not found." });
 
@@ -379,6 +415,7 @@
       var nextPhone = String(input.phone !== undefined ? input.phone : (current.phone || "")).trim();
       var nextRole = input.role || current.role;
       var nextActive = typeof input.active === "boolean" ? input.active : current.active;
+      var nextJoined = input.joinedDate || current.joinedDate || getIstDateString();
 
       if (!nextName) return Promise.resolve({ ok: false, error: "Enter the employee full name." });
       if (!nextUsername || nextUsername.length < 3 || /\s/.test(nextUsername)) {
@@ -389,30 +426,15 @@
       var oldChanges = [];
       var newChanges = [];
       var action = "staff_updated";
-
-      if (current.name !== nextName) {
-        oldChanges.push("Name: " + current.name);
-        newChanges.push("Name: " + nextName);
-      }
-      if ((current.username || "") !== nextUsername) {
-        oldChanges.push("Username: " + (current.username || "None"));
-        newChanges.push("Username: " + nextUsername);
-      }
-      if (current.role !== nextRole) {
-        oldChanges.push("Role: " + roleLabel(current.role));
-        newChanges.push("Role: " + roleLabel(nextRole));
-        action = "role_changed";
-      }
-      if ((current.phone || "") !== nextPhone) {
-        oldChanges.push("Phone: " + (current.phone || "None"));
-        newChanges.push("Phone: " + (nextPhone || "None"));
-      }
+      if (current.name !== nextName) { oldChanges.push("Name: " + current.name); newChanges.push("Name: " + nextName); }
+      if ((current.username || "") !== nextUsername) { oldChanges.push("Username: " + (current.username || "None")); newChanges.push("Username: " + nextUsername); }
+      if (current.role !== nextRole) { oldChanges.push("Role: " + roleLabel(current.role)); newChanges.push("Role: " + roleLabel(nextRole)); action = "role_changed"; }
+      if ((current.phone || "") !== nextPhone) { oldChanges.push("Phone: " + (current.phone || "None")); newChanges.push("Phone: " + (nextPhone || "None")); }
+      if ((current.joinedDate || "") !== nextJoined) { oldChanges.push("Joined: " + (current.joinedDate || "None")); newChanges.push("Joined: " + nextJoined); }
       if (current.active !== nextActive) {
         oldChanges.push("Status: " + (current.active ? "Active" : "Inactive"));
         newChanges.push("Status: " + (nextActive ? "Active" : "Inactive"));
-        if (oldChanges.length === 1) {
-          action = nextActive ? "staff_reactivated" : "staff_deactivated";
-        }
+        if (oldChanges.length === 1) action = nextActive ? "staff_reactivated" : "staff_deactivated";
       }
 
       var updated = {
@@ -425,6 +447,7 @@
         phone: nextPhone,
         passcode: input.password || current.passcode || "1234",
         active: nextActive,
+        joinedDate: nextJoined,
         createdAt: current.createdAt
       };
 
@@ -448,11 +471,457 @@
       return Promise.resolve({ ok: true, employee: clone(updated) });
     },
 
+    // Phase 2: Scanner status, Profiles, Fingers, Kiosk, and Attendance
+    getScannerStatus: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/scanner/status", { method: "GET" }).then(function (res) {
+          if (!res.ok) {
+            return {
+              ok: false,
+              status: {
+                mode: "none",
+                available: false,
+                isSimulated: false,
+                message: "Fingerprint scanner not available. Check that the scanner is plugged in and its program is running, then try again."
+              }
+            };
+          }
+          return { ok: true, status: res.data };
+        });
+      }
+      var mode = window.HPG_SCANNER ? window.HPG_SCANNER.getMode() : "none";
+      return Promise.resolve({
+        ok: true,
+        status: {
+          mode: mode,
+          available: mode === "simulator",
+          isSimulated: mode === "simulator",
+          message: mode === "simulator"
+            ? "Simulated scanner. Not real fingerprints."
+            : (mode === "device"
+              ? "Real fingerprint scanner device mode is not implemented yet."
+              : "Fingerprint scanner not available. Check that the scanner is plugged in and its program is running, then try again.")
+        }
+      });
+    },
+
+    getKioskDirectory: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/kiosk-directory", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, employees: [] };
+          return { ok: true, employees: res.data.employees || [] };
+        });
+      }
+      ensureSeeded();
+      var employees = (readStorage(KEYS.employees) || []).filter(function (e) { return e.active; });
+      var fingers = readStorage(KEYS.fingers) || {};
+      return Promise.resolve({
+        ok: true,
+        employees: employees.map(function (e) {
+          return {
+            id: e.id,
+            employeeCode: e.id,
+            name: e.name,
+            role: e.role,
+            active: e.active,
+            enrolledFingers: fingers[e.id] || []
+          };
+        })
+      });
+    },
+
+    getEmployeeProfile: function (id) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/" + encodeURIComponent(id) + "/profile", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load profile." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      return this.getEmployeeById(id).then(function (emp) {
+        if (!emp) return { ok: false, status: 404, error: "Employee profile was not found." };
+        var fingers = readStorage(KEYS.fingers) || {};
+        var attendance = (readStorage(KEYS.attendance) || []).filter(function (a) {
+          return a.employeeCode === emp.id;
+        });
+        return {
+          ok: true,
+          data: {
+            employee: emp,
+            fingers: formatFingerListFromArray(fingers[emp.id] || []),
+            recentAttendance: attendance
+          }
+        };
+      });
+    },
+
+    getEmployeeFingers: function (id) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/" + encodeURIComponent(id) + "/fingers", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load finger enrollment." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      return this.getEmployeeById(id).then(function (emp) {
+        if (!emp) return { ok: false, status: 404, error: "Employee was not found." };
+        var fingers = readStorage(KEYS.fingers) || {};
+        return {
+          ok: true,
+          data: {
+            employee: emp,
+            fingers: formatFingerListFromArray(fingers[emp.id] || [])
+          }
+        };
+      });
+    },
+
+    enrollEmployeeFinger: function (id, fingerPosition, protectedTemplate, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/" + encodeURIComponent(id) + "/fingers", {
+          method: "POST",
+          body: JSON.stringify({ fingerPosition: fingerPosition, protectedTemplate: protectedTemplate })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not enroll finger." };
+          return { ok: true, data: res.data };
+        });
+      }
+      if (!window.HPG_SCANNER || window.HPG_SCANNER.getMode() !== "simulator") {
+        return Promise.resolve({
+          ok: false,
+          error: "Fingerprint scanner not available. Check that the scanner is plugged in and its program is running, then try again."
+        });
+      }
+      ensureSeeded();
+      return this.getEmployeeById(id).then(function (emp) {
+        if (!emp) return { ok: false, error: "Employee was not found." };
+        var fingers = readStorage(KEYS.fingers) || {};
+        var list = fingers[emp.id] || [];
+        var already = list.indexOf(fingerPosition) !== -1;
+        if (!already) list.push(fingerPosition);
+        fingers[emp.id] = list;
+        writeStorage(KEYS.fingers, fingers);
+
+        appendAuditEntry({
+          actorId: actor && actor.id,
+          actorName: actor && actor.name,
+          actorRole: actor && actor.role,
+          action: "finger_enrolled",
+          targetType: "employee",
+          targetId: emp.id,
+          oldValue: already ? fingerPosition + ": Enrolled" : fingerPosition + ": Not enrolled",
+          newValue: fingerPosition + ": Protected template stored",
+          summary: "Enrolled " + fingerPosition + " finger for " + emp.name + " (" + emp.id + ")."
+        });
+
+        return { ok: true, data: { employee: emp, fingers: formatFingerListFromArray(list) } };
+      });
+    },
+
+    getAttendanceHistory: function (filters) {
+      if (isServerMode()) {
+        var params = new URLSearchParams();
+        Object.keys(filters || {}).forEach(function (k) {
+          if (filters[k]) params.set(k, filters[k]);
+        });
+        var qs = params.toString();
+        return apiFetch("/api/attendance" + (qs ? "?" + qs : ""), { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load attendance." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var rows = clone(readStorage(KEYS.attendance) || []);
+      var f = filters || {};
+      var filtered = rows.filter(function (r) {
+        if (f.employeeId && f.employeeId !== "all" && r.employeeCode !== f.employeeId) return false;
+        if (f.category && f.category !== "all" && r.role !== f.category) return false;
+        if (f.status && f.status !== "all" && r.status !== f.status) return false;
+        if (f.dateFrom && r.attendanceDate < f.dateFrom) return false;
+        if (f.dateTo && r.attendanceDate > f.dateTo) return false;
+        return true;
+      });
+      return Promise.resolve({
+        ok: true,
+        data: { records: filtered, summary: summarizeAttendance(filtered) }
+      });
+    },
+
+    getTodayAttendance: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/attendance/today", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, records: [] };
+          return { ok: true, attendanceDate: res.data.attendanceDate, records: res.data.records || [] };
+        });
+      }
+      ensureSeeded();
+      var today = getIstDateString();
+      var rows = (readStorage(KEYS.attendance) || []).filter(function (r) {
+        return r.attendanceDate === today;
+      });
+      return Promise.resolve({ ok: true, attendanceDate: today, records: clone(rows) });
+    },
+
+    recordAttendanceScan: function (employeeId, fingerPosition) {
+      if (isServerMode()) {
+        return apiFetch("/api/attendance/scan", {
+          method: "POST",
+          body: JSON.stringify({ employeeId: employeeId, fingerPosition: fingerPosition })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Scan failed." };
+          return Object.assign({ ok: true }, res.data);
+        });
+      }
+
+      if (!window.HPG_SCANNER || window.HPG_SCANNER.getMode() !== "simulator") {
+        return Promise.resolve({
+          ok: false,
+          error: "Fingerprint scanner not available. Check that the scanner is plugged in and its program is running, then try again."
+        });
+      }
+      ensureSeeded();
+      var self = this;
+      return self.getEmployeeById(employeeId).then(function (emp) {
+        if (!emp || !emp.active) return { ok: false, error: "No active employee matched this scan." };
+        var fingers = (readStorage(KEYS.fingers) || {})[emp.id] || [];
+        if (fingers.length === 0) return { ok: false, error: emp.name + " has no enrolled fingerprints." };
+
+        var rows = readStorage(KEYS.attendance) || [];
+        var today = getIstDateString();
+        var now = new Date();
+        var nowIso = now.toISOString();
+        var found = null;
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].employeeCode === emp.id && rows[i].attendanceDate === today) {
+            found = rows[i];
+            break;
+          }
+        }
+
+        if (!found) {
+          var nextId = rows.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+          var created = {
+            id: nextId,
+            employeeCode: emp.id,
+            employeeName: emp.name,
+            role: emp.role,
+            attendanceDate: today,
+            checkInAt: nowIso,
+            checkOutAt: null,
+            durationMinutes: null,
+            method: "scanner",
+            checkOutMethod: null,
+            verificationResult: "matched",
+            approvalStatus: "approved",
+            status: "incomplete",
+            enteredByAdmin: false,
+            lastScanAt: nowIso
+          };
+          rows.unshift(created);
+          writeStorage(KEYS.attendance, rows);
+          return { ok: true, action: "checked_in", ignored: false, message: emp.name + " checked in.", record: created };
+        }
+
+        var lastScan = found.lastScanAt || found.checkOutAt || found.checkInAt;
+        if (lastScan && now.getTime() - new Date(lastScan).getTime() < REPEAT_WINDOW_MS) {
+          return {
+            ok: true,
+            action: "already_scanned",
+            ignored: true,
+            message: "Already scanned for " + emp.name + ". Repeated scan within one minute was ignored.",
+            record: found
+          };
+        }
+
+        if (found.checkOutAt) {
+          return {
+            ok: true,
+            action: "already_completed",
+            ignored: true,
+            message: emp.name + " already checked in and checked out today.",
+            record: found
+          };
+        }
+
+        var duration = Math.max(0, Math.round((now.getTime() - new Date(found.checkInAt).getTime()) / 60000));
+        found.checkOutAt = nowIso;
+        found.checkOutMethod = "scanner";
+        found.durationMinutes = duration;
+        found.status = "present";
+        found.lastScanAt = nowIso;
+        writeStorage(KEYS.attendance, rows);
+        return { ok: true, action: "checked_out", ignored: false, message: emp.name + " checked out.", record: found };
+      });
+    },
+
+    createManualAttendance: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/attendance/manual", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, error: res.data.error || "Could not save manual attendance." };
+          return { ok: true, record: res.data.record };
+        });
+      }
+      ensureSeeded();
+      return this.getEmployeeById(payload.employeeId).then(function (emp) {
+        if (!emp) return { ok: false, error: "Employee was not found." };
+        var rows = readStorage(KEYS.attendance) || [];
+        var isAdmin = actor && actor.role === "admin";
+        var checkIn = new Date(payload.checkInAt);
+        var checkOut = payload.checkOutAt ? new Date(payload.checkOutAt) : null;
+        var dur = checkOut ? Math.round((checkOut.getTime() - checkIn.getTime()) / 60000) : null;
+        var nextId = rows.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+        var record = {
+          id: nextId,
+          employeeCode: emp.id,
+          employeeName: emp.name,
+          role: emp.role,
+          attendanceDate: payload.attendanceDate,
+          checkInAt: checkIn.toISOString(),
+          checkOutAt: checkOut ? checkOut.toISOString() : null,
+          durationMinutes: dur,
+          method: "manual",
+          checkOutMethod: checkOut ? "manual" : null,
+          verificationResult: "manual_entry",
+          approvalStatus: isAdmin ? "approved" : "pending",
+          status: isAdmin ? (checkOut ? "present" : "incomplete") : "pending",
+          enteredByName: actor ? actor.name : "Staff",
+          enteredAt: new Date().toISOString(),
+          entryReason: payload.reason,
+          enteredByAdmin: isAdmin
+        };
+        rows.unshift(record);
+        writeStorage(KEYS.attendance, rows);
+        appendAuditEntry({
+          actorId: actor && actor.id,
+          actorName: actor && actor.name,
+          actorRole: actor && actor.role,
+          action: "attendance_manual_entered",
+          targetType: "attendance",
+          targetId: emp.id + ":" + payload.attendanceDate,
+          oldValue: "None",
+          newValue: "Manual entry (" + record.approvalStatus + "); Reason: " + payload.reason,
+          summary: "Manual attendance entered for " + emp.name + "."
+        });
+        return { ok: true, record: record };
+      });
+    },
+
+    enterManualCheckout: function (recordId, checkOutAt, reason, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/attendance/" + encodeURIComponent(recordId) + "/checkout", {
+          method: "POST",
+          body: JSON.stringify({ checkOutAt: checkOutAt, reason: reason })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, error: res.data.error || "Could not save check-out." };
+          return { ok: true, record: res.data.record };
+        });
+      }
+      ensureSeeded();
+      var rows = readStorage(KEYS.attendance) || [];
+      var target = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].id) === String(recordId)) { target = rows[i]; break; }
+      }
+      if (!target) return Promise.resolve({ ok: false, error: "Record not found." });
+      var coDate = new Date(checkOutAt);
+      target.checkOutAt = coDate.toISOString();
+      target.checkOutMethod = "manual";
+      target.durationMinutes = Math.round((coDate.getTime() - new Date(target.checkInAt).getTime()) / 60000);
+      target.status = "present";
+      target.checkOutReason = reason;
+      target.enteredByAdmin = true;
+      writeStorage(KEYS.attendance, rows);
+      appendAuditEntry({
+        actorId: actor && actor.id,
+        actorName: actor && actor.name,
+        actorRole: actor && actor.role,
+        action: "attendance_manual_checkout",
+        targetType: "attendance",
+        targetId: target.employeeCode + ":" + target.attendanceDate,
+        oldValue: "Check-out: Incomplete (none)",
+        newValue: "Check-out entered by admin (" + reason + ")",
+        summary: "Admin entered forgotten check-out for " + target.employeeName + "."
+      });
+      return Promise.resolve({ ok: true, record: target });
+    },
+
+    approveManualAttendance: function (recordId, note, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/attendance/" + encodeURIComponent(recordId) + "/approve", {
+          method: "POST",
+          body: JSON.stringify({ note: note || "" })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, error: res.data.error || "Could not approve entry." };
+          return { ok: true, record: res.data.record };
+        });
+      }
+      ensureSeeded();
+      var rows = readStorage(KEYS.attendance) || [];
+      var target = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].id) === String(recordId)) { target = rows[i]; break; }
+      }
+      if (!target) return Promise.resolve({ ok: false, error: "Record not found." });
+      target.approvalStatus = "approved";
+      target.status = target.checkOutAt ? "present" : "incomplete";
+      target.reviewNote = note || "";
+      writeStorage(KEYS.attendance, rows);
+      appendAuditEntry({
+        actorId: actor && actor.id,
+        actorName: actor && actor.name,
+        actorRole: actor && actor.role,
+        action: "attendance_manual_approved",
+        targetType: "attendance",
+        targetId: target.employeeCode + ":" + target.attendanceDate,
+        oldValue: "Pending",
+        newValue: "Approved",
+        summary: "Approved manual attendance for " + target.employeeName + "."
+      });
+      return Promise.resolve({ ok: true, record: target });
+    },
+
+    rejectManualAttendance: function (recordId, note, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/attendance/" + encodeURIComponent(recordId) + "/reject", {
+          method: "POST",
+          body: JSON.stringify({ note: note || "" })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, error: res.data.error || "Could not reject entry." };
+          return { ok: true, record: res.data.record };
+        });
+      }
+      ensureSeeded();
+      var rows = readStorage(KEYS.attendance) || [];
+      var target = null;
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].id) === String(recordId)) { target = rows[i]; break; }
+      }
+      if (!target) return Promise.resolve({ ok: false, error: "Record not found." });
+      target.approvalStatus = "rejected";
+      target.status = "rejected";
+      target.reviewNote = note || "";
+      writeStorage(KEYS.attendance, rows);
+      appendAuditEntry({
+        actorId: actor && actor.id,
+        actorName: actor && actor.name,
+        actorRole: actor && actor.role,
+        action: "attendance_manual_rejected",
+        targetType: "attendance",
+        targetId: target.employeeCode + ":" + target.attendanceDate,
+        oldValue: "Pending",
+        newValue: "Rejected",
+        summary: "Rejected manual attendance for " + target.employeeName + "."
+      });
+      return Promise.resolve({ ok: true, record: target });
+    },
+
     getAuditLog: function () {
       if (isServerMode()) {
         return apiFetch("/api/audit-log", { method: "GET" }).then(function (res) {
-          if (!res.ok) return [];
-          return res.data.entries || [];
+          return res.ok ? (res.data.entries || []) : [];
         });
       }
       ensureSeeded();
@@ -465,10 +934,7 @@
     },
 
     setSession: function (session) {
-      if (!session) {
-        removeStorage(KEYS.session);
-        return;
-      }
+      if (!session) { removeStorage(KEYS.session); return; }
       writeStorage(KEYS.session, session);
     },
 
@@ -479,18 +945,17 @@
 
     setRoleOverride: function (role) {
       if (isServerMode()) return;
-      if (!role) {
-        removeStorage(KEYS.roleOverride);
-        return;
-      }
+      if (!role) { removeStorage(KEYS.roleOverride); return; }
       writeStorage(KEYS.roleOverride, role);
     },
 
     resetSampleData: function () {
       if (isServerMode()) return Promise.resolve(false);
-      var seed = window.HPG_SEED || { employees: [], auditLog: [] };
+      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [] };
       writeStorage(KEYS.employees, seed.employees || []);
       writeStorage(KEYS.auditLog, seed.auditLog || []);
+      writeStorage(KEYS.fingers, seed.fingers || {});
+      writeStorage(KEYS.attendance, seed.attendance || []);
       removeStorage(KEYS.roleOverride);
       writeStorage(KEYS.session, { employeeId: "EMP-001", signedOut: false });
       return Promise.resolve(true);

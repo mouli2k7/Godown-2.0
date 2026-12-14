@@ -2,14 +2,23 @@ const path = require("path");
 const express = require("express");
 const cookieParser = require("cookie-parser");
 
-const { attachSessionUser, requireAuth, requireRole } = require("./middleware/auth");
+const { attachSessionUser, requireAuth, requireRole, renderStatusHtml } = require("./middleware/auth");
 const { createLoginRateLimiter } = require("./middleware/rateLimit");
 const { createAuthRouter } = require("./routes/auth");
 const { createUsersRouter } = require("./routes/users");
 const { createAuditRouter } = require("./routes/audit");
 const { createDashboardRouter } = require("./routes/dashboard");
+const { createEmployeesRouter } = require("./routes/employees");
+const { createAttendanceRouter } = require("./routes/attendance");
+const { createScannerRouter } = require("./routes/scanner");
+const { createScannerAdapter } = require("./services/scannerAdapter");
 
 function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
+  const scannerAdapter = createScannerAdapter({
+    mode: config.scannerMode || "none",
+    isProduction: Boolean(config.isProduction)
+  });
+
   const app = express();
   const projectRoot = rootDir || path.resolve(__dirname, "../..");
 
@@ -30,6 +39,9 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   app.use("/api/auth", createAuthRouter({ pool, config, loginRateLimiter }));
   app.use("/api/users", createUsersRouter({ pool }));
+  app.use("/api/scanner", createScannerRouter({ scannerAdapter }));
+  app.use("/api/employees", createEmployeesRouter({ pool, config, scannerAdapter }));
+  app.use("/api/attendance", createAttendanceRouter({ pool, scannerAdapter }));
   app.use("/api/audit-log", createAuditRouter({ pool }));
   app.use("/api/dashboard", createDashboardRouter({ pool }));
 
@@ -63,6 +75,40 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   app.get("/pages/staff.html", requireRole("admin"), (req, res) => {
     res.sendFile(path.join(projectRoot, "pages", "staff.html"));
+  });
+
+  app.get("/pages/staff-profile.html", requireAuth, (req, res) => {
+    const requestedId = req.query.id ? String(req.query.id).trim() : "";
+    if (
+      req.user.role !== "admin" &&
+      requestedId &&
+      requestedId.toLowerCase() !== req.user.employeeCode.toLowerCase() &&
+      requestedId !== String(req.user.id)
+    ) {
+      return res.status(403).send(
+        renderStatusHtml({
+          title: "No access",
+          heading: "No access",
+          subtitle: "Profile restricted",
+          message: "You may only view your own staff profile.",
+          actionHref: "/pages/staff-profile.html",
+          actionLabel: "View my profile"
+        })
+      );
+    }
+    return res.sendFile(path.join(projectRoot, "pages", "staff-profile.html"));
+  });
+
+  app.get("/pages/finger-enrollment.html", requireRole("admin"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "finger-enrollment.html"));
+  });
+
+  app.get("/pages/attendance-kiosk.html", requireRole("admin", "office"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "attendance-kiosk.html"));
+  });
+
+  app.get("/pages/attendance.html", requireAuth, (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "attendance.html"));
   });
 
   app.get("/pages/audit-log.html", requireRole("admin"), (req, res) => {

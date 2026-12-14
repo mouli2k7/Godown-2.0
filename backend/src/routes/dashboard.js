@@ -30,7 +30,7 @@ function createDashboardRouter({ pool }) {
           activeStaffCount: Number(usersCountRes.rows[0].active_count || 0),
           inactiveStaffCount: Number(usersCountRes.rows[0].inactive_count || 0),
           auditEntryCount: Number(auditCountRes.rows[0].audit_count || 0),
-          definedRolesCount: 5
+          definedRolesCount: 6
         };
       }
 

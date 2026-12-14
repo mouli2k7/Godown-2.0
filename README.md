@@ -377,15 +377,15 @@ Unauthorized users cannot access protected pages or perform restricted actions.
 
 ### Tasks
 
-- [ ] Create employee profiles and staff categories.
-- [ ] Support registration of three fingers per employee (thumb, index, middle). Any one registered finger is accepted.
-- [ ] Integrate the selected fingerprint scanner.
-- [ ] Implement check-in and check-out records.
-- [ ] Calculate working duration (check-out minus check-in).
-- [ ] Prevent duplicate check-ins and check-outs from repeated scans.
-- [ ] Handle missed scans and incomplete attendance records.
-- [ ] Record timestamps in one defined timezone.
-- [ ] Build attendance history pages (employees see their own; the admin sees everyone, including office, delivery, driver and godown staff).
+- [x] Create employee profiles and staff categories. *(Added `godown_manager` role and `joined_date`; `pages/staff-profile.html`)*
+- [x] Support registration of three fingers per employee (thumb, index, middle). Any one registered finger is accepted. *(Schema, UI, and protected template storage implemented; `SCANNER_MODE=none` blocks fake enrollment by default until real scanner or explicit `SCANNER_MODE=simulator` is active)*
+- [ ] Integrate the selected fingerprint scanner. *(Pending hardware selection in [docs/hardware-validation.md](docs/hardware-validation.md). `SCANNER_MODE=none` is the default; `device` mode reports "not implemented"; `simulator` mode is dev/demo-only and blocked in `NODE_ENV=production`)*
+- [x] Implement check-in and check-out records. *(One check-in and one check-out per day stored in UTC, displayed in `Asia/Kolkata`; manual entry works when no scanner is available)*
+- [x] Calculate working duration (check-out minus check-in). *(No late or overtime rules; actual times and duration only)*
+- [x] Prevent duplicate check-ins and check-outs from repeated scans. *(Repeat scans within 1 minute are ignored and show "Already scanned")*
+- [x] Handle missed scans and incomplete attendance records. *(Admin forgotten check-out marked "entered by admin"; office staff scanner-failure manual entry stays "pending" until admin approval/rejection)*
+- [x] Record timestamps in one defined timezone. *(Stored in UTC `TIMESTAMPTZ` and displayed in `Asia/Kolkata`)*
+- [x] Build attendance history pages (employees see their own; the admin sees everyone, including office, delivery, driver and godown staff). *(`pages/attendance.html` and `pages/attendance-kiosk.html`)*
 
 ### Attendance record fields
 
@@ -408,6 +408,10 @@ Unauthorized users cannot access protected pages or perform restricted actions.
 
 - What happens when an employee forgets to check out? *(Original: **TBD**.)* **Decided:** the admin enters it manually, recording who entered it, when and why, and showing it as `"entered by admin"`. No late or overtime rules apply; record actual check-in and check-out only.
 - How are failed scans handled? *(Original: **TBD**.)* **Decided for attendance (office entry permission proposed, pending confirmation):** office staff enter the attendance manually and it stays `"pending"` until the admin approves it (built in Phase 2).
+- **Phase 2 unclear rules kept as TBD (not guessed):**
+  - Overnight / past-midnight shifts spanning two `Asia/Kolkata` calendar dates (**TBD** — current rule is one check-in and one check-out per calendar day).
+  - Resubmitting manual attendance for a day whose pending entry was rejected by the admin (**TBD**).
+  - Correcting an already-approved check-in or check-out timestamp (Phase 5 correction flow vs. direct admin action) (**TBD**).
 
 ### Technical notes
 
@@ -952,7 +956,7 @@ hp-gas-management/
 | Technology and hardware selection | Not selected (v1.0). Update: Front-end prototype HTML/CSS/JS; **Backend & database selected: Node.js, Express and PostgreSQL**; hosting and fingerprint scanner still TBD |
 | Build approach (website, viewable after every phase) | Decided in v1.1 |
 | Visual design ([DESIGN.md](DESIGN.md)) | Drafted in v1.1 |
-| Implementation | Not started (v1.0). Phase 0 and Phase 1 complete (front-end prototype + Express/PostgreSQL backend, migrations, seed, RBAC, and tests) |
+| Implementation | Not started (v1.0). Phases 0, 1, and 2 built (Express/PostgreSQL backend, migrations, RBAC, staff profiles, 3-finger enrollment simulator, attendance kiosk, manual entries, approvals, and tests) |
 
 ### Running the Application Locally (macOS)
 
@@ -998,7 +1002,7 @@ hp-gas-management/
    ```bash
    npm test
    ```
-   *(To run tests directly against a live PostgreSQL database, pass `DATABASE_URL="postgresql://..." npm test`.)*
+   *(To run tests directly against a separate test PostgreSQL database, pass `TEST_DATABASE_URL="postgresql://..." npm test`.)*
 
 **Immediate objective:** finish collecting requirements and resolve the hardware and business-rule questions in Phase 0, then build phase by phase, with each phase delivering a working, testable part of the system.
 
@@ -1012,5 +1016,7 @@ hp-gas-management/
 | 1.1 (Phase 1) | December 2026 | Phase 1 application foundation prototype built: `assets/js/seed-data.js`, `api.js`, `auth-sim.js`, `ui.js`, and `pages/login.html`, `dashboard.html`, `staff.html`, `audit-log.html`. Real database, migrations, and server-side enforcement remain pending |
 | 1.1 (Phase 1 Backend) | December 2026 | **Stack selected (original: not selected): Node.js, Express and PostgreSQL** (hosting and scanner still TBD). Built `backend/` (Express, `httpOnly` cookie sessions, bcryptjs password hashing, login rate-limiting, server-side RBAC on API and page routes), `database/migrations/001_initial_schema.sql` (users, sessions, append-only `audit_log` with UPDATE/DELETE triggers), `.env.example`, `backend/scripts/migrate.js`, `backend/scripts/seed.js`, dual-mode `assets/js/api.js` (hides sample login & role switcher on `http://localhost`), least-privilege updates in `docs/permissions.md` and Office staff dashboard view, and Phase 1 automated tests |
 | 1.1 (Phase 0 Owner Decisions) | December 2026 | Recorded Phase 0 owner answers in `docs/workflows.md`, `docs/permissions.md`, and `README.md` (preserving original wording): paper attendance with variable hours and no late/overtime rules; admin enters forgotten check-outs as "entered by admin" (who, when, why); office staff enter manual attendance as "pending" on scanner failure for admin approval; start/end-of-day physical counts with per-agent discrepancy breakdown; godown manager manages stock and decides damaged/missing cylinders; Wi-Fi covers office with phones/PCs and PC+scanner kiosk option. Marked `godown manager` role and `office staff` manual attendance entry as proposed, pending owner confirmation |
+| 1.1 (Phase 2) | December 2026 | Built Phase 2 Staff Profiles & Attendance (backend + frontend): `002_phase2_attendance.sql` (`godown_manager` role, `joined_date`, `fingerprint_templates`, `attendance_records`), `assets/js/scanner-sim.js` (`enroll`/`identify` adapter), `backend/src/routes/employees.js` & `attendance.js` (UTC storage, `Asia/Kolkata` display, 1-minute repeat-scan ignore, one check-in/out per day, admin forgotten check-out, office pending manual entry & admin approval/rejection, server-side RBAC, audit logging), `pages/staff-profile.html`, `finger-enrollment.html`, `attendance-kiosk.html`, `attendance.html`, updated `docs/permissions.md` & tests |
+| 1.1 (Phase 2 Fix) | December 2026 | Enforced honest scanner availability via `SCANNER_MODE` (`none` default, `simulator` dev/demo-only blocked when `NODE_ENV=production`, `device` reserved/not implemented). Added `003_scanner_mode_tracking.sql` (`is_simulated` flag on templates and attendance), `backend/src/services/scannerAdapter.js`, `GET /api/scanner/status`, unavailable/manual-fallback UI + "Check scanner again" button on enrollment & kiosk pages, `backend/scripts/cleanup-simulator.js` dry-run/confirm cleanup script, updated `docs/hardware-validation.md`, and added `tests/scanner-mode.test.js` |
 
 > Future additions should be appended without deleting earlier requirements. When a decision changes, document both the original idea and the new decision.

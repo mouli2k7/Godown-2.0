@@ -94,7 +94,7 @@
         </svg>
         <span>Prototype. Data is sample data saved in this browser, and fingerprint scans are simulated.</span>
       </div>
-      <span class="type-caption">Current stage: Phase 1</span>
+      <span class="type-caption">Current stage: Phase 2</span>
     </div>
   </div>
 
@@ -229,15 +229,32 @@
         <article class="phase-block" aria-labelledby="phase-2-title">
           <div class="phase-header">
             <h3 id="phase-2-title">Phase 2: Staff management and attendance</h3>
-            <span class="badge badge-pending">
+            <span class="badge badge-confirmed">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 16 14"></polyline>
+                <polyline points="20 6 9 17 4 12"></polyline>
               </svg>
-              Not started
+              Built for review
             </span>
           </div>
-          <p class="phase-meta">Planned pages: Staff profiles, 3-finger enrollment, attendance kiosk, and attendance history.</p>
+          <p class="phase-meta">Employee profiles, three-finger enrollment, scanner adapter simulator, entrance attendance kiosk, and attendance history.</p>
+          <ul class="page-links">
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/staff-profile.html">Staff profile</a>
+              <span class="page-link-desc">Employee details, staff category, joined date, registered fingers, and recent attendance.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/finger-enrollment.html">Finger enrollment</a>
+              <span class="page-link-desc">Admin-only three-finger enrollment (thumb, index, middle) using the scanner simulator.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/attendance-kiosk.html">Attendance kiosk</a>
+              <span class="page-link-desc">PC kiosk screen with Asia/Kolkata clock, repeat-scan protection, and today's ledger.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/attendance.html">Attendance history</a>
+              <span class="page-link-desc">Own attendance for staff, all attendance for admin, manual entries, forgotten check-out, and approvals.</span>
+            </li>
+          </ul>
         </article>
 
         <article class="phase-block" aria-labelledby="phase-3-title">

@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Finger enrollment — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .step-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-4);
+    }
+
+    @media (min-width: 640px) {
+      .step-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    .step-card {
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius-panel);
+      padding: var(--space-4);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+      background-color: var(--paper);
+    }
+
+    .step-card.is-current {
+      border-color: var(--blue-600);
+      background-color: var(--blue-50);
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/scanner-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var STEPS = [
+        { key: "thumb", title: "Step 1: Thumb", desc: "Place thumb flat on the scanner." },
+        { key: "index", title: "Step 2: Index finger", desc: "Place index finger flat on the scanner." },
+        { key: "middle", title: "Step 3: Middle finger", desc: "Place middle finger flat on the scanner." }
+      ];
+
+      window.HPG_UI.initShell({
+        pageKey: "finger-enrollment",
+        pageTitle: "Finger enrollment"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var ctx = shell.context;
+        var serverMode = window.HPG_API.isServerMode();
+        var esc = window.HPG_UI.escapeHtml;
+        var root = document.getElementById("app-page-content");
+        var params = new URLSearchParams(window.location.search);
+        var selectedEmpId = params.get("id") || "";
+        var selectedFinger = "thumb";
+        var employeesCache = [];
+        var currentFingers = [];
+        var currentEmployee = null;
+        var scannerStatus = { mode: "none", available: false, isSimulated: false, message: "" };
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Finger enrollment</h1>" +
+          '<p class="page-subtitle">Enroll three fingers per employee. Any one of these three fingers will work.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a id="view-profile-link" class="btn btn-secondary" href="staff.html">Back to staff</a>' +
+          "</div>" +
+          "</div>" +
+          '<div id="enroll-sim-banner" class="alert alert-warning proto-only is-hidden" style="margin-bottom: var(--space-5);" role="status">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.info + '<strong>Simulated scanner. Not real fingerprints.</strong></div>' +
+          "</div>" +
+          '<div id="enroll-unavailable-banner" class="alert alert-error is-hidden" style="margin-bottom: var(--space-5);" role="alert">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.cross + '<span id="enroll-unavailable-text"></span></div>' +
+          '<button type="button" id="check-scanner-btn" class="btn btn-secondary">Check scanner again</button>' +
+          "</div>" +
+          '<section class="section" aria-labelledby="enroll-select-heading">' +
+          '<div class="field">' +
+          '<label id="enroll-select-heading" class="field-label" for="enroll-employee-select">Select employee</label>' +
+          '<select id="enroll-employee-select" class="field-control"></select>' +
+          '<span class="field-help">Protected templates only are stored. Raw fingerprint images are never saved or returned.</span>' +
+          "</div>" +
+          "</section>" +
+          '<section class="section" aria-labelledby="enroll-steps-heading">' +
+          '<div class="section-header">' +
+          '<h2 id="enroll-steps-heading">Three-finger enrollment progress</h2>' +
+          "<p>Any one of these three fingers will work for attendance and dispatch confirmation.</p>" +
+          "</div>" +
+          '<div id="enroll-steps-grid" class="step-grid"></div>' +
+          "</section>" +
+          '<section class="section" aria-labelledby="enroll-scanner-heading">' +
+          '<h2 id="enroll-scanner-heading" style="margin-bottom: var(--space-4);">Scanner capture</h2>' +
+          '<div class="stack-4">' +
+          '<div id="enroll-fp-panel" class="fingerprint-panel" aria-live="polite">' +
+          '<div id="enroll-fp-icon" class="fingerprint-icon-box">' +
+          window.HPG_UI.ICONS["finger-enrollment"] +
+          "</div>" +
+          '<div id="enroll-fp-stamp" class="stamp is-hidden">' +
+          '<span class="stamp-title">Enrolled</span>' +
+          '<span id="enroll-fp-stamp-time" class="stamp-time tabular-nums"></span>' +
+          "</div>" +
+          '<div id="enroll-fp-alert" class="alert alert-error is-hidden" style="width: 100%;">' +
+          '<div class="alert-body">' + window.HPG_UI.ICONS.cross + '<span id="enroll-fp-alert-text"></span></div>' +
+          "</div>" +
+          '<p id="enroll-fp-message" style="font-weight: 600;"></p>' +
+          '<div class="cluster">' +
+          '<button type="button" id="enroll-scan-btn" class="btn btn-primary">Scan selected finger</button>' +
+          '<button type="button" id="enroll-recheck-btn" class="btn btn-secondary">Check scanner again</button>' +
+          "</div>" +
+          "</div>" +
+          '<div id="enroll-sim-controls" class="panel proto-only stack-3 is-hidden" style="max-width: 36rem;">' +
+          '<div class="type-caption" style="color: var(--blue-700); font-weight: 600;">Scanner simulator (SCANNER_MODE=simulator)</div>' +
+          '<p class="type-caption" style="margin: 0;">Choose what the scanner simulator should return when capturing the selected finger.</p>' +
+          '<div class="cluster">' +
+          '<button type="button" class="btn btn-secondary" data-sim-outcome="success">Simulate success</button>' +
+          '<button type="button" class="btn btn-secondary" data-sim-outcome="not_matched">Simulate failed scan</button>' +
+          '<button type="button" class="btn btn-secondary" data-sim-outcome="no_connection">Simulate no connection</button>' +
+          "</div>" +
+          "</div>" +
+          (!serverMode
+            ? '<div id="enroll-proto-toggle-box" class="panel proto-only stack-2" style="max-width: 36rem;">' +
+              '<div class="type-caption" style="color: var(--blue-700); font-weight: 600;">Prototype offline mode</div>' +
+              '<p class="type-caption" style="margin: 0;">Scanner defaults to unavailable. You can switch the offline file preview into simulator mode if needed.</p>' +
+              '<div><button type="button" id="toggle-proto-sim-btn" class="btn btn-secondary">Enable simulator for offline demo</button></div>' +
+              "</div>"
+            : "") +
+          "</div>" +
+          "</section>";
+
+        var empSelect = document.getElementById("enroll-employee-select");
+        var stepsGrid = document.getElementById("enroll-steps-grid");
+        var profileLink = document.getElementById("view-profile-link");
+        var simBanner = document.getElementById("enroll-sim-banner");
+        var unavailBanner = document.getElementById("enroll-unavailable-banner");
+        var unavailText = document.getElementById("enroll-unavailable-text");
+        var simControls = document.getElementById("enroll-sim-controls");
+        var fpPanel = document.getElementById("enroll-fp-panel");
+        var fpIcon = document.getElementById("enroll-fp-icon");
+        var fpStamp = document.getElementById("enroll-fp-stamp");
+        var fpStampTime = document.getElementById("enroll-fp-stamp-time");
+        var fpAlert = document.getElementById("enroll-fp-alert");
+        var fpAlertText = document.getElementById("enroll-fp-alert-text");
+        var fpMsg = document.getElementById("enroll-fp-message");
+        var scanBtn = document.getElementById("enroll-scan-btn");
+
+        function setPanelState(state, text) {
+          fpPanel.classList.remove("fingerprint-reading");
+          fpIcon.classList.remove("is-hidden");
+          fpStamp.classList.add("is-hidden");
+          fpAlert.classList.add("is-hidden");
+          fpMsg.classList.remove("is-hidden");
+
+          if (state === "waiting") {
+            fpMsg.textContent = text || ("Ready to enroll " + selectedFinger + " finger for " + (currentEmployee ? currentEmployee.name : "employee") + ".");
+          } else if (state === "reading") {
+            fpPanel.classList.add("fingerprint-reading");
+            fpMsg.textContent = "Reading fingerprint.";
+          } else if (state === "confirmed") {
+            fpIcon.classList.add("is-hidden");
+            fpStamp.classList.remove("is-hidden");
+            fpStampTime.textContent = window.HPG_UI.formatIstTime(new Date().toISOString());
+            fpMsg.textContent = text;
+          } else if (state === "error") {
+            fpIcon.classList.add("is-hidden");
+            fpMsg.classList.add("is-hidden");
+            fpAlert.classList.remove("is-hidden");
+            fpAlertText.textContent = text;
+          }
+        }
+
+        function applyScannerStatus(status) {
+          scannerStatus = status;
+          if (window.HPG_SCANNER) {
+            window.HPG_SCANNER.setMode(status.mode);
+          }
+
+          if (status.mode === "simulator") {
+            simBanner.classList.remove("is-hidden");
+            unavailBanner.classList.add("is-hidden");
+            simControls.classList.remove("is-hidden");
+            setPanelState("waiting");
+          } else {
+            simBanner.classList.add("is-hidden");
+            simControls.classList.add("is-hidden");
+            unavailBanner.classList.remove("is-hidden");
+            unavailText.textContent = status.message || window.HPG_SCANNER.UNAVAILABLE_MSG;
+            setPanelState("error", status.message || window.HPG_SCANNER.UNAVAILABLE_MSG);
+          }
+        }
+
+        function checkScanner() {
+          return window.HPG_API.getScannerStatus().then(function (res) {
+            applyScannerStatus(res.status);
+          });
+        }
+
+        function renderSteps() {
+          var byPos = {};
+          currentFingers.forEach(function (f) { byPos[f.fingerPosition] = f; });
+
+          stepsGrid.innerHTML = STEPS.map(function (step) {
+            var info = byPos[step.key] || { enrolled: false };
+            var isCurr = selectedFinger === step.key;
+            var badge = info.enrolled
+              ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Enrolled" + (info.isSimulated ? " (Simulated)" : "") + "</span>"
+              : '<span class="badge badge-pending">Not enrolled</span>';
+
+            return (
+              '<div class="step-card' + (isCurr ? " is-current" : "") + '">' +
+              '<div class="cluster" style="justify-content: space-between;">' +
+              "<strong>" + esc(step.title) + "</strong>" +
+              badge +
+              "</div>" +
+              '<p class="type-caption" style="margin: 0;">' + esc(step.desc) + "</p>" +
+              "<div>" +
+              '<button type="button" class="btn ' + (isCurr ? "btn-primary" : "btn-secondary") + '" data-select-finger="' + step.key + '">' +
+              (info.enrolled ? "Re-scan " + step.key : "Select " + step.key) +
+              "</button>" +
+              "</div>" +
+              "</div>"
+            );
+          }).join("");
+        }
+
+        function loadEmployeeFingers(empId) {
+          window.HPG_API.getEmployeeFingers(empId).then(function (res) {
+            if (!res.ok) {
+              setPanelState("error", res.error || "Could not load employee fingers.");
+              return;
+            }
+            currentEmployee = res.data.employee;
+            currentFingers = res.data.fingers || [];
+            profileLink.href = "staff-profile.html?id=" + encodeURIComponent(currentEmployee.id);
+            profileLink.textContent = "View " + currentEmployee.name + " profile";
+
+            var firstPending = currentFingers.find(function (f) { return !f.enrolled; });
+            if (firstPending) selectedFinger = firstPending.fingerPosition;
+            renderSteps();
+            if (res.data.scanner) {
+              applyScannerStatus(res.data.scanner);
+            } else {
+              checkScanner();
+            }
+          });
+        }
+
+        function runEnroll(outcome) {
+          if (!currentEmployee) return;
+          scanBtn.disabled = true;
+          setPanelState("reading");
+
+          window.HPG_SCANNER.enroll(currentEmployee, selectedFinger, { outcome: outcome })
+            .then(function (scanRes) {
+              if (!scanRes.ok) {
+                scanBtn.disabled = false;
+                setPanelState("error", scanRes.error);
+                return;
+              }
+              return window.HPG_API.enrollEmployeeFinger(
+                currentEmployee.id,
+                selectedFinger,
+                scanRes.protectedTemplate,
+                ctx.effectiveUser
+              ).then(function (saveRes) {
+                scanBtn.disabled = false;
+                if (!saveRes.ok) {
+                  setPanelState("error", saveRes.error);
+                  return;
+                }
+                currentFingers = saveRes.data.fingers || [];
+                var savedFinger = selectedFinger;
+                var nextPending = currentFingers.find(function (f) { return !f.enrolled; });
+                if (nextPending) selectedFinger = nextPending.fingerPosition;
+                renderSteps();
+                setPanelState(
+                  "confirmed",
+                  "Saved " + savedFinger + " finger for " + currentEmployee.name + ". Any one of these three fingers will work."
+                );
+                window.HPG_UI.showToast("Enrolled " + savedFinger + " finger.", false);
+              });
+            });
+        }
+
+        stepsGrid.addEventListener("click", function (event) {
+          var btn = event.target.closest("[data-select-finger]");
+          if (!btn) return;
+          selectedFinger = btn.getAttribute("data-select-finger");
+          renderSteps();
+          if (scannerStatus.available) {
+            setPanelState("waiting");
+          } else {
+            setPanelState("error", scannerStatus.message || window.HPG_SCANNER.UNAVAILABLE_MSG);
+          }
+        });
+
+        scanBtn.addEventListener("click", function () {
+          runEnroll("success");
+        });
+
+        document.getElementById("check-scanner-btn").addEventListener("click", checkScanner);
+        document.getElementById("enroll-recheck-btn").addEventListener("click", checkScanner);
+
+        document.querySelectorAll("[data-sim-outcome]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            runEnroll(btn.getAttribute("data-sim-outcome"));
+          });
+        });
+
+        var protoToggle = document.getElementById("toggle-proto-sim-btn");
+        if (protoToggle) {
+          protoToggle.addEventListener("click", function () {
+            var next = window.HPG_SCANNER.getMode() === "simulator" ? "none" : "simulator";
+            window.HPG_SCANNER.setMode(next);
+            protoToggle.textContent = next === "simulator" ? "Disable simulator" : "Enable simulator for offline demo";
+            checkScanner();
+          });
+        }
+
+        empSelect.addEventListener("change", function () {
+          selectedEmpId = empSelect.value;
+          loadEmployeeFingers(selectedEmpId);
+        });
+
+        window.HPG_API.getEmployees().then(function (list) {
+          employeesCache = list.filter(function (e) { return e.active; });
+          if (employeesCache.length === 0) {
+            root.innerHTML = '<div class="empty-state"><p>No active employees found.</p></div>';
+            return;
+          }
+          empSelect.innerHTML = employeesCache
+            .map(function (e) {
+              return '<option value="' + esc(e.id) + '">' + esc(e.name + " (" + e.id + " · " + window.HPG_AUTH.getRoleLabel(e.role) + ")") + "</option>";
+            })
+            .join("");
+
+          if (selectedEmpId && employeesCache.some(function (e) { return e.id === selectedEmpId; })) {
+            empSelect.value = selectedEmpId;
+          } else {
+            empSelect.value = employeesCache[0].id;
+            selectedEmpId = employeesCache[0].id;
+          }
+          loadEmployeeFingers(selectedEmpId);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

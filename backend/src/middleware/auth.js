@@ -115,5 +115,6 @@ function requireRole(...allowedRoles) {
 module.exports = {
   attachSessionUser,
   requireAuth,
-  requireRole
+  requireRole,
+  renderStatusHtml
 };

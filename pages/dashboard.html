@@ -198,21 +198,35 @@
 
           var cardsHtml = modules
             .map(function (mod) {
+              var isReady = Boolean(mod.href);
+              var badge = isReady
+                ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + esc(mod.phase) + "</span>"
+                : '<span class="badge badge-pending">' + esc(mod.phase) + "</span>";
+
+              var footerBlock = isReady
+                ? '<div class="cluster">' +
+                  '<a class="btn btn-primary" href="' + esc(mod.href) + '">' + esc(mod.actionLabel || "Open") + "</a>" +
+                  (role === "admin" || role === "office"
+                    ? '<a class="btn btn-secondary" href="attendance-kiosk.html">Attendance kiosk</a>'
+                    : '<a class="btn btn-secondary" href="staff-profile.html">My profile</a>') +
+                  "</div>"
+                : '<div class="empty-state" style="padding: var(--space-4);">' +
+                  '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="var(--ink-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+                  '<path d="M9.5 3h5"></path><path d="M12 3v3"></path><rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>' +
+                  "</svg>" +
+                  '<p class="type-caption" style="margin: 0;">Scheduled for ' + esc(mod.phase) + ".</p>" +
+                  "</div>";
+
               return (
                 '<article class="panel module-card">' +
                 '<div class="stack-3">' +
                 '<div class="module-card-top">' +
                 "<h3>" + esc(mod.title) + "</h3>" +
-                '<span class="badge badge-pending">' + esc(mod.phase) + "</span>" +
+                badge +
                 "</div>" +
                 '<p class="type-table muted">' + esc(mod.desc) + "</p>" +
                 "</div>" +
-                '<div class="empty-state" style="padding: var(--space-4);">' +
-                '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="var(--ink-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-                '<path d="M9.5 3h5"></path><path d="M12 3v3"></path><rect x="7" y="6.5" width="10" height="14.5" rx="3"></rect>' +
-                "</svg>" +
-                '<p class="type-caption" style="margin: 0;">Scheduled for ' + esc(mod.phase) + ".</p>" +
-                "</div>" +
+                footerBlock +
                 "</article>"
               );
             })
