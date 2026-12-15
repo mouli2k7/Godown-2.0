@@ -108,16 +108,22 @@ flowchart TD
 
 ## 5. Correction Request and Approval Workflow (Phase 5)
 
+- **Scope:** Confirmed delivery trips (`trips`) and confirmed standalone ledger entries (`stock_ledger_entries`). Attendance corrections remain **TBD** (attendance continues using its Phase 2 manual-entry and admin approval workflow).
+- **Direct edits locked:** No role (including `admin`) can edit or delete confirmed records directly; admin-initiated corrections go through `correction_requests` as submitted and approved by admin.
+- **Ledger reversal + closing-count impact:** Approved corrections post a reversing ledger entry (`reversal`) and a replacement ledger entry (`replacement`) in one transaction, record `trip_revisions`, block if any category balance would become negative, and flag closing counts on the affected IST date as `corrected after close` without altering the stored count numbers.
+
 ```mermaid
 flowchart TD
-    A["Godown staff selects confirmed record (cannot edit directly)"] --> B["Submit correction request: proposed value + reason"]
-    B --> C["Original record remains UNCHANGED (status: Pending)"]
+    A["Requester picks confirmed record (direct edit blocked for all roles)"] --> B["Submit correction request: proposed value + reason (max 1 pending per record)"]
+    B --> C["Original record & stock balances remain UNCHANGED (Pending)"]
     C --> D["Admin reviews Original vs Requested side by side"]
     D --> E{"Admin decision"}
-    E -- "Approve" --> F["Apply controlled correction to official record"]
-    F --> G["Log audit entry: who, when, original, new, Approved"]
-    E -- "Reject" --> H["Keep original record unchanged"]
-    H --> I["Log audit entry: who, when, original, proposed, Rejected"]
+    E -- "Approve" --> F{"Any balance negative?"}
+    F -- "Yes" --> X["Block & explain why; stay pending"]
+    F -- "No" --> G["Write reversal + replacement ledger entries + trip_revisions + flag closing count if closed"]
+    G --> H["Log audit entry: who, when, original, new, Approved"]
+    E -- "Reject" --> I["Keep original record & stock unchanged"]
+    I --> J["Log audit entry: who, when, original, proposed, Rejected"]
 ```
 
 ---

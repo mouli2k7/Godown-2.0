@@ -54,6 +54,10 @@
         trip_dispatch_cancelled: "Pending dispatch cancelled",
         trip_return_confirmed: "Trip return confirmed",
         trip_return_exception: "Trip return with exception",
+        correction_requested: "Correction requested",
+        correction_approved: "Correction approved",
+        correction_rejected: "Correction rejected",
+        closing_count_corrected_after_close: "Closing count corrected after close",
         system_initialized: "System initialized"
       };
 
@@ -64,28 +68,48 @@
         if (!shell.allowed) return;
 
         var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
         var root = document.getElementById("app-page-content");
 
         root.innerHTML =
           '<div class="page-header">' +
           "<div>" +
           "<h1>Audit log</h1>" +
-          '<p class="page-subtitle">Append-only record of administrative actions, showing who acted, when, and old vs. new values.</p>' +
+          '<p class="page-subtitle">Append-only timeline per record and overall, showing original values, proposed changes, decisions, timestamps, and everyone involved.</p>' +
           "</div>" +
           '<div class="page-actions">' +
-          '<a class="btn btn-secondary" href="staff.html">Back to staff accounts</a>' +
+          '<a class="btn btn-secondary" href="corrections.html">Correction requests</a>' +
+          '<a class="btn btn-secondary" href="staff.html">Staff accounts</a>' +
           "</div>" +
           "</div>" +
           '<section class="section" aria-labelledby="audit-list-heading">' +
           '<div class="filter-bar">' +
           '<div class="field">' +
-          '<label class="field-label" for="audit-search">Search entries</label>' +
-          '<input id="audit-search" class="field-control" type="search" placeholder="Search by actor, entity, or change">' +
+          '<label class="field-label" for="audit-search">Record / keyword</label>' +
+          '<input id="audit-search" class="field-control" type="search" placeholder="Trip ID, ledger ID, or change">' +
           "</div>" +
           '<div class="field">' +
-          '<label class="field-label" for="audit-action-filter">Filter by action</label>' +
+          '<label class="field-label" for="audit-person-filter">Person</label>' +
+          '<input id="audit-person-filter" class="field-control" type="search" placeholder="Requester, approver, or actor">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="audit-action-filter">Type</label>' +
           '<select id="audit-action-filter" class="field-control">' +
-          '<option value="all">All actions</option>' +
+          '<option value="all">All types</option>' +
+          '<option value="correction_requested">Correction requested</option>' +
+          '<option value="correction_approved">Correction approved</option>' +
+          '<option value="correction_rejected">Correction rejected</option>' +
+          '<option value="closing_count_corrected_after_close">Closing count corrected after close</option>' +
+          '<option value="trip_dispatch_confirmed">Trip dispatch confirmed</option>' +
+          '<option value="trip_dispatch_manual_confirmed">Trip dispatch manual confirm</option>' +
+          '<option value="trip_dispatch_cancelled">Pending dispatch cancelled</option>' +
+          '<option value="trip_return_confirmed">Trip return confirmed</option>' +
+          '<option value="trip_return_exception">Trip return with exception</option>' +
+          '<option value="stock_opening_recorded">Opening stock recorded</option>' +
+          '<option value="stock_movement_recorded">Stock movement recorded</option>' +
+          '<option value="stock_adjustment_approved">Stock adjustment approved</option>' +
+          '<option value="stock_count_recorded">Physical count matched</option>' +
+          '<option value="stock_discrepancy_flagged">Stock discrepancy flagged</option>' +
           '<option value="staff_created">Staff account added</option>' +
           '<option value="staff_updated">Staff record edited</option>' +
           '<option value="role_changed">Role changed</option>' +
@@ -97,40 +121,66 @@
           '<option value="attendance_manual_approved">Manual attendance approved</option>' +
           '<option value="attendance_manual_rejected">Manual attendance rejected</option>' +
           '<option value="simulator_data_cleaned">Simulator data cleaned</option>' +
-          '<option value="stock_opening_recorded">Opening stock recorded</option>' +
-          '<option value="stock_movement_recorded">Stock movement recorded</option>' +
-          '<option value="stock_adjustment_approved">Stock adjustment approved</option>' +
-          '<option value="stock_count_recorded">Physical count matched</option>' +
-          '<option value="stock_discrepancy_flagged">Stock discrepancy flagged</option>' +
-          '<option value="trip_dispatch_confirmed">Trip dispatch confirmed</option>' +
-          '<option value="trip_dispatch_manual_confirmed">Trip dispatch manual confirm</option>' +
-          '<option value="trip_dispatch_cancelled">Pending dispatch cancelled</option>' +
-          '<option value="trip_return_confirmed">Trip return confirmed</option>' +
-          '<option value="trip_return_exception">Trip return with exception</option>' +
           '<option value="system_initialized">System initialized</option>' +
           "</select>" +
           "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="audit-date-from">From date (IST)</label>' +
+          '<input id="audit-date-from" class="field-control" type="date">' +
           "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="audit-date-to">To date (IST)</label>' +
+          '<input id="audit-date-to" class="field-control" type="date">' +
+          "</div>" +
+          "</div>" +
+          '<div id="audit-record-timeline-wrap" style="margin-bottom: var(--space-6);"></div>' +
+          '<div class="section-header" style="margin-bottom: var(--space-3);"><h2>Overall timeline &amp; append-only log</h2><p>Every action across staff, stock, trips, and corrections.</p></div>' +
+          '<div id="audit-overall-timeline-wrap" style="margin-bottom: var(--space-6);"></div>' +
           '<div id="audit-table-wrap" class="ledger-wrap"></div>' +
           "</section>";
 
         var searchInput = document.getElementById("audit-search");
+        var personInput = document.getElementById("audit-person-filter");
         var actionFilter = document.getElementById("audit-action-filter");
+        var dateFromInput = document.getElementById("audit-date-from");
+        var dateToInput = document.getElementById("audit-date-to");
+        var recordTimelineWrap = document.getElementById("audit-record-timeline-wrap");
+        var overallTimelineWrap = document.getElementById("audit-overall-timeline-wrap");
         var tableWrap = document.getElementById("audit-table-wrap");
 
-        function renderTable() {
-          window.HPG_API.getAuditLog().then(function (entries) {
+        function toIstDate(iso) {
+          if (!iso) return "";
+          return new Date(new Date(iso).getTime() + 330 * 60 * 1000).toISOString().slice(0, 10);
+        }
+
+        function renderAll() {
+          Promise.all([
+            window.HPG_API.getAuditLog(),
+            window.HPG_API.getCorrections()
+          ]).then(function (results) {
+            var entries = results[0] || [];
+            var corrList = (results[1] && results[1].ok && results[1].data && results[1].data.requests) || [];
             var q = searchInput.value.trim().toLowerCase();
+            var personQ = personInput.value.trim().toLowerCase();
             var aFilter = actionFilter.value;
+            var dFrom = dateFromInput.value;
+            var dTo = dateToInput.value;
 
             var filtered = entries.filter(function (entry) {
               if (aFilter !== "all" && entry.action !== aFilter) return false;
+              var entryIstDate = toIstDate(entry.timestamp || entry.time);
+              if (dFrom && entryIstDate < dFrom) return false;
+              if (dTo && entryIstDate > dTo) return false;
+              if (personQ) {
+                var actorText = (entry.actor || entry.actorName || "").toLowerCase();
+                var summaryPerson = (entry.summary || "").toLowerCase();
+                if (actorText.indexOf(personQ) === -1 && summaryPerson.indexOf(personQ) === -1) return false;
+              }
               if (q) {
-                var actorText = entry.actor || entry.actorName || "";
                 var entityText = entry.entity || entry.targetId || "";
                 var hay = (
                   entry.id + " " +
-                  actorText + " " +
+                  (entry.actor || entry.actorName || "") + " " +
                   entityText + " " +
                   entry.oldValue + " " +
                   entry.newValue + " " +
@@ -141,7 +191,77 @@
               return true;
             });
 
+            // Per-record timeline from corrections + matching audit entries
+            var filteredCorr = corrList.filter(function (c) {
+              if (aFilter === "correction_requested" && c.status !== "pending") return false;
+              if (aFilter === "correction_approved" && c.status !== "approved") return false;
+              if (aFilter === "correction_rejected" && c.status !== "rejected") return false;
+              var reqDate = toIstDate(c.requestedAt);
+              if (dFrom && reqDate < dFrom) return false;
+              if (dTo && reqDate > dTo) return false;
+              if (personQ) {
+                var pHay = ((c.requestedByName || "") + " " + (c.reviewedByName || "")).toLowerCase();
+                if (pHay.indexOf(personQ) === -1) return false;
+              }
+              if (q) {
+                var cHay = ((c.requestCode || "") + " " + (c.targetCode || "") + " " + (c.reason || "") + " " + (c.reviewComment || "")).toLowerCase();
+                if (cHay.indexOf(q) === -1) return false;
+              }
+              return true;
+            });
+
+            if (filteredCorr.length > 0) {
+              var byRecord = {};
+              filteredCorr.forEach(function (c) {
+                var key = c.targetCode || (c.targetType + "-" + c.targetId);
+                if (!byRecord[key]) byRecord[key] = [];
+                byRecord[key].push(c);
+              });
+
+              var groupHtml = Object.keys(byRecord)
+                .map(function (recordKey) {
+                  var itemsHtml = byRecord[recordKey]
+                    .map(function (c) {
+                      var itemCls = c.status === "rejected" ? "timeline-item timeline-item-rejected" : "timeline-item";
+                      var decText =
+                        c.status === "approved"
+                          ? "Approved by " + (c.reviewedByName || "Admin") + " at " + ui.formatIstTimestamp(c.reviewedAt)
+                          : c.status === "rejected"
+                            ? "Rejected by " + (c.reviewedByName || "Admin") + " at " + ui.formatIstTimestamp(c.reviewedAt)
+                            : "Pending admin decision";
+                      return (
+                        '<li class="' + itemCls + '">' +
+                        '<div class="timeline-time">' + esc(ui.formatIstTimestamp(c.requestedAt)) + " · " + esc(c.requestCode) + "</div>" +
+                        '<div class="timeline-title">' + esc(c.fieldLabel || c.fieldName) + ": " + Number(c.originalValue) + " &rarr; " + Number(c.proposedValue) + " (" + esc(c.status) + ")</div>" +
+                        '<div class="timeline-detail">' +
+                        "Requested by <strong>" + esc(c.requestedByName) + "</strong> · Reason: " + esc(c.reason) + "<br>" +
+                        esc(decText) +
+                        (c.reviewComment ? " · Note: " + esc(c.reviewComment) : "") +
+                        (c.reversingTransactionId ? " · Ledger: " + esc(c.reversingTransactionId + " / " + c.replacementTransactionId) : "") +
+                        "</div>" +
+                        "</li>"
+                      );
+                    })
+                    .join("");
+
+                  return (
+                    '<div class="panel" style="margin-bottom:var(--space-4);">' +
+                    '<h3 style="margin-bottom:var(--space-3);">Record timeline: ' + esc(recordKey) + "</h3>" +
+                    '<ul class="timeline">' + itemsHtml + "</ul>" +
+                    "</div>"
+                  );
+                })
+                .join("");
+
+              recordTimelineWrap.innerHTML =
+                '<div class="section-header" style="margin-bottom:var(--space-3);"><h2>Per-record correction timeline</h2><p>Original value, proposed value, decision, timestamps, and everyone involved per record.</p></div>' +
+                groupHtml;
+            } else {
+              recordTimelineWrap.innerHTML = "";
+            }
+
             if (filtered.length === 0) {
+              overallTimelineWrap.innerHTML = "";
               tableWrap.innerHTML =
                 '<div class="empty-state">' +
                 "<p>No audit log entries match the current filters.</p>" +
@@ -149,16 +269,41 @@
                 "</div>";
               document.getElementById("clear-audit-filters").addEventListener("click", function () {
                 searchInput.value = "";
+                personInput.value = "";
                 actionFilter.value = "all";
-                renderTable();
+                dateFromInput.value = "";
+                dateToInput.value = "";
+                renderAll();
               });
               return;
             }
 
+            // Overall timeline (latest 15 matching events)
+            overallTimelineWrap.innerHTML =
+              '<div class="panel">' +
+              '<ul class="timeline">' +
+              filtered.slice(0, 15).map(function (entry) {
+                var itemCls = (entry.action === "correction_rejected" || entry.action === "staff_deactivated") ? "timeline-item timeline-item-rejected" : "timeline-item";
+                var actorName = entry.actorName || entry.actor || "System";
+                return (
+                  '<li class="' + itemCls + '">' +
+                  '<div class="timeline-time">' + esc(ui.formatIstTimestamp(entry.timestamp || entry.time)) + " · " + esc(entry.id) + "</div>" +
+                  '<div class="timeline-title">' + esc(ACTION_LABELS[entry.action] || entry.action) + " (" + esc(entry.entity || entry.targetId || "—") + ")</div>" +
+                  '<div class="timeline-detail">' +
+                  "By <strong>" + esc(actorName) + "</strong> · " +
+                  (entry.oldValue ? "Original: " + esc(entry.oldValue) + " &rarr; New: " + esc(entry.newValue) + " · " : "") +
+                  esc(entry.summary) +
+                  "</div>" +
+                  "</li>"
+                );
+              }).join("") +
+              "</ul>" +
+              "</div>";
+
             var rowsHtml = filtered
               .map(function (entry) {
                 var actionText = ACTION_LABELS[entry.action] || entry.action;
-                var badgeClass = entry.action === "staff_deactivated" ? "badge badge-error" : "badge badge-info";
+                var badgeClass = (entry.action === "staff_deactivated" || entry.action === "correction_rejected") ? "badge badge-error" : "badge badge-info";
                 var actorName = entry.actorName || entry.actor || "System";
                 var entityId = entry.entity || entry.targetId || "—";
 
@@ -199,10 +344,13 @@
           });
         }
 
-        searchInput.addEventListener("input", renderTable);
-        actionFilter.addEventListener("change", renderTable);
+        searchInput.addEventListener("input", renderAll);
+        personInput.addEventListener("input", renderAll);
+        actionFilter.addEventListener("change", renderAll);
+        dateFromInput.addEventListener("change", renderAll);
+        dateToInput.addEventListener("change", renderAll);
 
-        renderTable();
+        renderAll();
       });
     })();
   </script>

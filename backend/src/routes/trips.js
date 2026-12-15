@@ -1,5 +1,5 @@
 const express = require("express");
-const { requireRole } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const {
   listDeliveryAgentsForDispatch,
   listTrips,
@@ -13,7 +13,7 @@ const {
 function createTripsRouter({ pool, scannerAdapter }) {
   const router = express.Router();
   const canOperateTrips = requireRole("admin", "godown_manager", "godown");
-  const canViewTrips = requireRole("admin", "godown_manager", "godown", "delivery");
+  const canViewTrips = requireRole("admin", "godown_manager", "godown", "delivery", "office");
 
   router.get("/agents", canOperateTrips, async (req, res, next) => {
     try {
@@ -54,7 +54,9 @@ function createTripsRouter({ pool, scannerAdapter }) {
       }
       return res.json({
         trip: result.trip,
-        ledgerEntries: result.ledgerEntries
+        ledgerEntries: result.ledgerEntries,
+        revisions: result.revisions || [],
+        pendingCorrection: result.pendingCorrection || null
       });
     } catch (err) {
       return next(err);
@@ -120,6 +122,15 @@ function createTripsRouter({ pool, scannerAdapter }) {
       return next(err);
     }
   });
+
+  // Confirmed trips cannot be edited or deleted directly; corrections go through /api/corrections.
+  const rejectDirectEdit = (req, res) =>
+    res.status(403).json({
+      error: "Confirmed trip records cannot be edited or deleted directly. Submit a correction request instead."
+    });
+  router.put("/:id", requireAuth, rejectDirectEdit);
+  router.patch("/:id", requireAuth, rejectDirectEdit);
+  router.delete("/:id", requireAuth, rejectDirectEdit);
 
   return router;
 }

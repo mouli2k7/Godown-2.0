@@ -241,17 +241,20 @@ async function computeAgentBreakdown(client, dateStr) {
   const targetDate = dateStr || getIstDateString();
   const [ledgerRes, usersRes] = await Promise.all([
     client.query(
-      `SELECT movement_type, quantity, occurred_at, related_employee_id
+      `SELECT id, movement_type, quantity, occurred_at, related_employee_id, entry_kind, reverses_entry_id
        FROM stock_ledger_entries
-       WHERE confirmation_status = 'confirmed'
-         AND related_employee_id IS NOT NULL
-         AND movement_type IN ('dispatch_out', 'return_full_undelivered', 'return_empty')`
+       WHERE confirmation_status = 'confirmed'`
     ),
     client.query(
       `SELECT id, employee_code, name, role
        FROM users`
     )
   ]);
+
+  const entryDateById = new Map();
+  for (const r of ledgerRes.rows) {
+    entryDateById.set(Number(r.id), getIstDateString(r.occurred_at));
+  }
 
   const userMap = new Map();
   for (const u of usersRes.rows) {
@@ -260,7 +263,14 @@ async function computeAgentBreakdown(client, dateStr) {
 
   const byAgent = new Map();
   for (const row of ledgerRes.rows) {
-    if (getIstDateString(row.occurred_at) !== targetDate) continue;
+    if (!row.related_employee_id) continue;
+    if (!["dispatch_out", "return_full_undelivered", "return_empty"].includes(row.movement_type)) continue;
+    const effectiveDate =
+      row.reverses_entry_id && entryDateById.has(Number(row.reverses_entry_id))
+        ? entryDateById.get(Number(row.reverses_entry_id))
+        : getIstDateString(row.occurred_at);
+    if (effectiveDate !== targetDate) continue;
+
     const empId = Number(row.related_employee_id);
     if (!byAgent.has(empId)) {
       const emp = userMap.get(empId);
@@ -276,7 +286,8 @@ async function computeAgentBreakdown(client, dateStr) {
       });
     }
     const bucket = byAgent.get(empId);
-    const qty = Number(row.quantity || 0);
+    const sign = row.entry_kind === "reversal" ? -1 : 1;
+    const qty = sign * Number(row.quantity || 0);
     if (row.movement_type === "dispatch_out") {
       bucket.dispatched += qty;
     } else if (row.movement_type === "return_full_undelivered") {
@@ -344,6 +355,9 @@ function formatLedgerRow(row, userMap) {
     recordedByName: recorder ? recorder.name : "System",
     auditRef: row.audit_ref || "",
     countId: row.count_id ? Number(row.count_id) : null,
+    entryKind: row.entry_kind || "normal",
+    reversesEntryId: row.reverses_entry_id ? Number(row.reverses_entry_id) : null,
+    correctionRequestId: row.correction_request_id ? Number(row.correction_request_id) : null,
     notes: row.notes || "",
     createdAt: row.created_at
   };
@@ -375,6 +389,8 @@ function formatCountRow(row, userMap) {
     discrepancyDamaged: Number(row.discrepancy_damaged),
     status: row.status,
     notes: row.notes || "",
+    correctedAfterClose: Boolean(row.corrected_after_close),
+    lastCorrectedAfterCloseAt: row.last_corrected_after_close_at || null,
     resolvedByName: resolver ? resolver.name : null,
     resolvedAt: row.resolved_at || null,
     resolutionNote: row.resolution_note || ""
@@ -423,7 +439,8 @@ async function listLedgerEntries(pool, filters = {}) {
     pool.query(
       `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
               quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-              recorded_by, audit_ref, count_id, notes, created_at
+              recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+              notes, created_at
        FROM stock_ledger_entries
        ORDER BY occurred_at DESC, id DESC`
     ),
@@ -717,22 +734,59 @@ async function recordLedgerMovement(pool, payload, actor) {
 }
 
 async function listPhysicalCounts(pool, dateParam) {
-  const [countsRes, userMap, balances] = await Promise.all([
+  const [countsRes, userMap, balances, ledgerRes] = await Promise.all([
     pool.query(
       `SELECT id, count_code, count_type, count_date, counted_at, counted_by,
               system_full, system_empty, system_damaged,
               system_missing_disputed, system_at_filling_plant, system_with_agents,
               physical_full, physical_empty, physical_damaged,
               discrepancy_full, discrepancy_empty, discrepancy_damaged,
-              status, notes, resolved_by, resolved_at, resolution_note
+              status, notes, corrected_after_close, last_corrected_after_close_at,
+              resolved_by, resolved_at, resolution_note
        FROM physical_stock_counts
        ORDER BY count_date DESC, counted_at DESC, id DESC`
     ),
     loadUserMap(pool),
-    computeBalances(pool)
+    computeBalances(pool),
+    pool.query(
+      `SELECT id, from_category, to_category, quantity, occurred_at, reverses_entry_id
+       FROM stock_ledger_entries
+       WHERE confirmation_status = 'confirmed'`
+    )
   ]);
 
-  const counts = countsRes.rows.map((row) => formatCountRow(row, userMap));
+  const entryDateById = new Map();
+  for (const r of ledgerRes.rows) {
+    entryDateById.set(Number(r.id), getIstDateString(r.occurred_at));
+  }
+
+  const counts = countsRes.rows.map((row) => {
+    const formatted = formatCountRow(row, userMap);
+    if (formatted.correctedAfterClose) {
+      const recomputed = createEmptyBalances();
+      for (const e of ledgerRes.rows) {
+        const effDate =
+          e.reverses_entry_id && entryDateById.has(Number(e.reverses_entry_id))
+            ? entryDateById.get(Number(e.reverses_entry_id))
+            : getIstDateString(e.occurred_at);
+        if (effDate > formatted.countDate) continue;
+        const q = Number(e.quantity || 0);
+        if (e.from_category && Object.prototype.hasOwnProperty.call(recomputed, e.from_category)) {
+          recomputed[e.from_category] -= q;
+        }
+        if (e.to_category && Object.prototype.hasOwnProperty.call(recomputed, e.to_category)) {
+          recomputed[e.to_category] += q;
+        }
+      }
+      formatted.recomputedSystemFull = recomputed.full;
+      formatted.recomputedSystemEmpty = recomputed.empty;
+      formatted.recomputedSystemDamaged = recomputed.damaged;
+      formatted.recomputedDiscrepancyFull = formatted.physicalFull - recomputed.full;
+      formatted.recomputedDiscrepancyEmpty = formatted.physicalEmpty - recomputed.empty;
+      formatted.recomputedDiscrepancyDamaged = formatted.physicalDamaged - recomputed.damaged;
+    }
+    return formatted;
+  });
   const breakdownDate =
     dateParam ||
     (counts.find((c) => c.status === "discrepancy_flagged") || {}).countDate ||
@@ -886,6 +940,9 @@ async function insertConfirmedLedgerEntryInTx(
     recordedBy,
     auditRef = "",
     countId = null,
+    entryKind = "normal",
+    reversesEntryId = null,
+    correctionRequestId = null,
     notes = "",
     idempotencyKey = null
   }
@@ -911,12 +968,14 @@ async function insertConfirmedLedgerEntryInTx(
     `INSERT INTO stock_ledger_entries (
        transaction_id, movement_type, cylinder_status, from_category, to_category,
        quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-       recorded_by, audit_ref, count_id, notes, idempotency_key
+       recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+       notes, idempotency_key
      )
-     VALUES ('', $1, $2, $3, $4, $5, $6, $7, $8, 'confirmed', $9, $10, $11, $12, $13)
+     VALUES ('', $1, $2, $3, $4, $5, $6, $7, $8, 'confirmed', $9, $10, $11, $12, $13, $14, $15, $16)
      RETURNING id, transaction_id, movement_type, cylinder_status, from_category, to_category,
                quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-               recorded_by, audit_ref, count_id, notes, created_at`,
+               recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+               notes, created_at`,
     [
       movementType,
       cylinderStatus,
@@ -929,6 +988,9 @@ async function insertConfirmedLedgerEntryInTx(
       Number(recordedBy),
       auditRef || "",
       countId || null,
+      entryKind || "normal",
+      reversesEntryId ? Number(reversesEntryId) : null,
+      correctionRequestId ? Number(correctionRequestId) : null,
       notes || "",
       idempotencyKey || null
     ]

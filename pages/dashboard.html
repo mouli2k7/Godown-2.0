@@ -87,6 +87,10 @@
           {
             title: "Correction requests",
             phase: "Phase 5",
+            href: "corrections.html",
+            actionLabel: "Review queue",
+            secondaryHref: "audit-log.html",
+            secondaryLabel: "Audit history",
             desc: "Review godown correction requests side by side and approve or reject changes with full audit history."
           },
           {
@@ -99,7 +103,25 @@
           {
             title: "My attendance",
             phase: "Phase 2",
+            href: "attendance.html",
+            actionLabel: "Open attendance",
             desc: "Check in and check out at the entrance kiosk and view your own attendance history only."
+          },
+          {
+            title: "Cylinder stock & trips (read-only)",
+            phase: "Phase 5",
+            href: "trips.html",
+            actionLabel: "View trips",
+            secondaryHref: "stock-ledger.html",
+            secondaryLabel: "View ledger",
+            desc: "Read-only access to confirmed trips and ledger entries to submit correction requests."
+          },
+          {
+            title: "Correction requests",
+            phase: "Phase 5",
+            href: "corrections.html",
+            actionLabel: "Open corrections",
+            desc: "Submit correction requests with a written reason for confirmed records."
           }
         ],
         godown: [
@@ -129,6 +151,8 @@
           {
             title: "Correction requests",
             phase: "Phase 5",
+            href: "corrections.html",
+            actionLabel: "Open corrections",
             desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
           }
         ],
@@ -157,12 +181,21 @@
             secondaryHref: "stock-count.html",
             secondaryLabel: "Physical count",
             desc: "Record stock movements, classify damaged or missing cylinders, and take start/end-of-day physical counts."
+          },
+          {
+            title: "Correction requests",
+            phase: "Phase 5",
+            href: "corrections.html",
+            actionLabel: "Open corrections",
+            desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
           }
         ],
         delivery: [
           {
             title: "My attendance",
             phase: "Phase 2",
+            href: "attendance.html",
+            actionLabel: "Open my attendance",
             desc: "Check in and check out at the entrance kiosk and view your own attendance history."
           },
           {
@@ -170,9 +203,9 @@
             phase: "Phase 4",
             href: "trips.html",
             actionLabel: "View my trips",
-            secondaryHref: "attendance.html",
-            secondaryLabel: "My attendance",
-            desc: "View your own dispatch quantities, returned undelivered cylinders, completed deliveries, and trip durations."
+            secondaryHref: "corrections.html",
+            secondaryLabel: "Report mistake",
+            desc: "View your own dispatch quantities, returned undelivered cylinders, completed deliveries, and report mistakes on your own trips."
           }
         ],
         driver: [
@@ -230,6 +263,10 @@
               '<div class="tally-item">' +
               '<div class="tally-figure tabular-nums">' + stats.inactiveStaffCount + "</div>" +
               '<div class="tally-label">Inactive accounts</div>' +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + Number(stats.pendingCorrectionsCount || 0) + "</div>" +
+              '<div class="tally-label"><a href="corrections.html">Pending corrections</a></div>' +
               "</div>" +
               '<div class="tally-item">' +
               '<div class="tally-figure tabular-nums">' + stats.auditEntryCount + "</div>" +

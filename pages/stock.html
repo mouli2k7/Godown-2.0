@@ -84,7 +84,8 @@
           "</div>" +
           '<div class="page-actions">' +
           '<a class="btn btn-primary" href="stock-ledger.html">' + (canManage ? "Open ledger and add movement" : "View stock ledger") + "</a>" +
-          '<a class="btn btn-secondary" href="stock-count.html">' + (canManage ? "Record physical count" : "View physical counts") + "</a>" +
+          (role !== "office" ? '<a class="btn btn-secondary" href="stock-count.html">' + (canManage ? "Record physical count" : "View physical counts") + "</a>" : "") +
+          '<a class="btn btn-secondary" href="corrections.html">Correction requests</a>' +
           "</div>" +
           "</div>" +
           '<div id="stock-content"></div>';

@@ -51,13 +51,14 @@
     "finger-enrollment": ["admin"],
     "attendance-kiosk": ["admin", "office"],
     attendance: ["admin", "office", "godown", "godown_manager", "delivery", "driver"],
-    stock: ["admin", "godown_manager", "godown"],
-    "stock-ledger": ["admin", "godown_manager", "godown"],
+    stock: ["admin", "godown_manager", "godown", "office"],
+    "stock-ledger": ["admin", "godown_manager", "godown", "office"],
     "stock-count": ["admin", "godown_manager", "godown"],
     dispatch: ["admin", "godown_manager", "godown"],
     "return": ["admin", "godown_manager", "godown"],
-    trips: ["admin", "godown_manager", "godown", "delivery"],
-    "trip-detail": ["admin", "godown_manager", "godown", "delivery"],
+    trips: ["admin", "godown_manager", "godown", "office", "delivery"],
+    "trip-detail": ["admin", "godown_manager", "godown", "office", "delivery"],
+    corrections: ["admin", "godown_manager", "godown", "office", "delivery"],
     "audit-log": ["admin"]
   };
 
@@ -84,13 +85,13 @@
       pageKey: "stock",
       label: "Stock balances",
       href: "stock.html",
-      roles: ["admin", "godown_manager", "godown"]
+      roles: ["admin", "godown_manager", "godown", "office"]
     },
     {
       pageKey: "stock-ledger",
       label: "Stock ledger",
       href: "stock-ledger.html",
-      roles: ["admin", "godown_manager", "godown"]
+      roles: ["admin", "godown_manager", "godown", "office"]
     },
     {
       pageKey: "stock-count",
@@ -114,7 +115,13 @@
       pageKey: "trips",
       label: "Trips",
       href: "trips.html",
-      roles: ["admin", "godown_manager", "godown", "delivery"]
+      roles: ["admin", "godown_manager", "godown", "office", "delivery"]
+    },
+    {
+      pageKey: "corrections",
+      label: "Corrections",
+      href: "corrections.html",
+      roles: ["admin", "godown_manager", "godown", "office", "delivery"]
     },
     {
       pageKey: "staff",

@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Correction requests — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var FIELD_LABELS = {
+        full_dispatched: "Full cylinders dispatched",
+        full_returned_undelivered: "Full cylinders returned undelivered",
+        empty_returned: "Empty cylinders returned",
+        quantity: "Ledger movement quantity"
+      };
+
+      window.HPG_UI.initShell({
+        pageKey: "corrections",
+        pageTitle: "Correction requests"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var isAdmin = role === "admin";
+        var isDelivery = role === "delivery";
+        var params = new URLSearchParams(window.location.search);
+        var presetType = params.get("targetType") || "";
+        var presetId = params.get("targetId") || "";
+
+        var targetsData = { trips: [], ledgerEntries: [] };
+        var correctionsData = { requests: [], pendingCount: 0 };
+        var statusFilter = "all";
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Correction requests</h1>" +
+          '<p class="page-subtitle">' +
+          (isAdmin
+            ? "Review correction requests side by side and apply reversing + replacement ledger entries with full revision history."
+            : isDelivery
+              ? "Report a mistake on one of your own confirmed delivery trips with a written reason for admin review."
+              : "Submit a correction request with a written reason for any confirmed trip or stock ledger entry. Confirmed records never change directly.") +
+          "</p>" +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-secondary" href="trips.html">View trips</a>' +
+          (!isDelivery ? '<a class="btn btn-secondary" href="stock-ledger.html">Stock ledger</a>' : "") +
+          (isAdmin ? '<a class="btn btn-secondary" href="audit-log.html">Audit history</a>' : "") +
+          "</div>" +
+          "</div>" +
+          '<div class="alert alert-info" style="margin-bottom: var(--space-5);">' +
+          '<div class="alert-body">' +
+          ui.ICONS.info +
+          "<span><strong>Scope note:</strong> Correction requests apply to confirmed delivery trips and confirmed stock ledger entries. Original records stay untouched while pending, and attendance corrections remain TBD (handled separately via Phase 2 manual entries).</span>" +
+          "</div>" +
+          "</div>" +
+          '<div id="admin-queue-section"></div>' +
+          '<section class="section" aria-labelledby="new-correction-heading">' +
+          '<div class="panel" style="max-width: 44rem;">' +
+          '<h2 id="new-correction-heading">' +
+          (isAdmin ? "Submit / apply admin correction" : "Request a correction") +
+          "</h2>" +
+          '<p class="type-table muted" style="margin-top: var(--space-1);">Only one pending request is allowed per record. Approved corrections post reversing and replacement ledger entries atomically.</p>' +
+          '<div id="corr-form-error" class="alert alert-error is-hidden" style="margin-top: var(--space-4);"><div class="alert-body">' + ui.ICONS.warning + '<span id="corr-form-error-text"></span></div></div>' +
+          '<div id="corr-form-success" class="alert alert-info is-hidden" style="margin-top: var(--space-4);"><div class="alert-body">' + ui.ICONS.check + '<span id="corr-form-success-text"></span></div></div>' +
+          '<form id="correction-form" class="form-stack" style="margin-top: var(--space-4);" novalidate>' +
+          '<div class="field-row">' +
+          '<div class="field">' +
+          '<label class="field-label" for="corr-target-type">Record type</label>' +
+          '<select id="corr-target-type" class="field-control">' +
+          '<option value="trip">Confirmed delivery trip</option>' +
+          (!isDelivery ? '<option value="stock_ledger">Stock ledger entry</option>' : "") +
+          "</select>" +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="corr-target-id">Confirmed record</label>' +
+          '<select id="corr-target-id" class="field-control" required></select>' +
+          "</div>" +
+          "</div>" +
+          '<div class="field-row">' +
+          '<div class="field">' +
+          '<label class="field-label" for="corr-field-name">Field to correct</label>' +
+          '<select id="corr-field-name" class="field-control" required></select>' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="corr-original-display">Current official value</label>' +
+          '<input id="corr-original-display" class="field-control tabular-nums" type="text" readonly value="—">' +
+          "</div>" +
+          "</div>" +
+          '<div class="field-row">' +
+          '<div class="field">' +
+          '<label class="field-label" for="corr-proposed-value">Proposed value</label>' +
+          '<input id="corr-proposed-value" class="field-control tabular-nums" type="number" min="0" step="1" required placeholder="Enter new whole number">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="corr-reason">Reason for correction</label>' +
+          '<input id="corr-reason" class="field-control" type="text" minlength="3" required placeholder="Explain what was counted or entered wrong">' +
+          "</div>" +
+          "</div>" +
+          (isAdmin
+            ? '<div class="panel" style="background: var(--paper-tint); padding: var(--space-3);">' +
+              '<label style="display:flex;align-items:center;gap:var(--space-2);font-weight:600;cursor:pointer;">' +
+              '<input id="corr-admin-immediate" type="checkbox"> Approve immediately (records submitted &amp; approved by Admin)' +
+              "</label>" +
+              '<div class="field" id="corr-admin-comment-wrap" style="margin-top: var(--space-3); display:none;">' +
+              '<label class="field-label" for="corr-admin-comment">Approval comment (optional)</label>' +
+              '<input id="corr-admin-comment" class="field-control" type="text" placeholder="Optional note for the audit log">' +
+              "</div>" +
+              "</div>"
+            : "") +
+          '<div class="cluster">' +
+          '<button type="submit" id="corr-submit-btn" class="btn btn-primary">Submit correction request</button>' +
+          "</div>" +
+          "</form>" +
+          "</div>" +
+          "</section>" +
+          '<section class="section" aria-labelledby="corr-history-heading">' +
+          '<div class="section-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:var(--space-3);">' +
+          "<div>" +
+          '<h2 id="corr-history-heading">' + (isAdmin ? "All correction requests" : "My correction requests") + "</h2>" +
+          "<p>Pending, approved, and rejected requests with original vs. proposed values and ledger references.</p>" +
+          "</div>" +
+          '<div class="field" style="min-width:180px;">' +
+          '<label class="field-label" for="corr-status-filter">Filter by status</label>' +
+          '<select id="corr-status-filter" class="field-control field-control-compact">' +
+          '<option value="all">All statuses</option>' +
+          '<option value="pending">Pending review</option>' +
+          '<option value="approved">Approved</option>' +
+          '<option value="rejected">Rejected</option>' +
+          "</select>" +
+          "</div>" +
+          "</div>" +
+          '<div id="corr-history-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var typeSelect = document.getElementById("corr-target-type");
+        var recordSelect = document.getElementById("corr-target-id");
+        var fieldSelect = document.getElementById("corr-field-name");
+        var originalInput = document.getElementById("corr-original-display");
+        var proposedInput = document.getElementById("corr-proposed-value");
+        var reasonInput = document.getElementById("corr-reason");
+        var errBox = document.getElementById("corr-form-error");
+        var errText = document.getElementById("corr-form-error-text");
+        var okBox = document.getElementById("corr-form-success");
+        var okText = document.getElementById("corr-form-success-text");
+        var submitBtn = document.getElementById("corr-submit-btn");
+        var statusSelect = document.getElementById("corr-status-filter");
+        var adminImmCheck = document.getElementById("corr-admin-immediate");
+        var adminCommentWrap = document.getElementById("corr-admin-comment-wrap");
+        var adminCommentInput = document.getElementById("corr-admin-comment");
+
+        if (adminImmCheck && adminCommentWrap) {
+          adminImmCheck.addEventListener("change", function () {
+            adminCommentWrap.style.display = adminImmCheck.checked ? "block" : "none";
+            submitBtn.textContent = adminImmCheck.checked ? "Submit & approve correction" : "Submit correction request";
+          });
+        }
+
+        function getSelectedRecord() {
+          var tType = typeSelect.value;
+          var tId = Number(recordSelect.value);
+          if (tType === "trip") {
+            return (targetsData.trips || []).filter(function (t) { return Number(t.id) === tId; })[0] || null;
+          }
+          return (targetsData.ledgerEntries || []).filter(function (e) { return Number(e.id) === tId; })[0] || null;
+        }
+
+        function populateFieldOptions() {
+          var tType = typeSelect.value;
+          var rec = getSelectedRecord();
+          fieldSelect.innerHTML = "";
+          if (!rec) {
+            originalInput.value = "—";
+            return;
+          }
+          if (tType === "trip") {
+            var fields = [{ value: "full_dispatched", label: FIELD_LABELS.full_dispatched }];
+            if (rec.status === "returned" || rec.status === "returned_with_exception") {
+              fields.push({ value: "empty_returned", label: FIELD_LABELS.empty_returned });
+              fields.push({ value: "full_returned_undelivered", label: FIELD_LABELS.full_returned_undelivered });
+            }
+            fields.forEach(function (f) {
+              var opt = document.createElement("option");
+              opt.value = f.value;
+              opt.textContent = f.label;
+              fieldSelect.appendChild(opt);
+            });
+          } else {
+            var opt = document.createElement("option");
+            opt.value = "quantity";
+            opt.textContent = FIELD_LABELS.quantity;
+            fieldSelect.appendChild(opt);
+          }
+          updateOriginalPreview();
+        }
+
+        function updateOriginalPreview() {
+          var tType = typeSelect.value;
+          var rec = getSelectedRecord();
+          var fName = fieldSelect.value;
+          if (!rec) {
+            originalInput.value = "—";
+            return;
+          }
+          var val = "—";
+          if (tType === "trip") {
+            if (fName === "full_dispatched") val = String(rec.fullDispatched);
+            else if (fName === "empty_returned") val = String(rec.emptyReturned !== null ? rec.emptyReturned : 0);
+            else if (fName === "full_returned_undelivered") val = String(rec.fullReturnedUndelivered !== null ? rec.fullReturnedUndelivered : 0);
+            proposedInput.min = fName === "full_dispatched" ? "1" : "0";
+          } else {
+            val = String(rec.quantity);
+            proposedInput.min = "1";
+          }
+          originalInput.value = val;
+        }
+
+        function populateRecordSelect() {
+          var tType = typeSelect.value;
+          var list = tType === "trip" ? (targetsData.trips || []) : (targetsData.ledgerEntries || []);
+          recordSelect.innerHTML = "";
+          if (list.length === 0) {
+            var emptyOpt = document.createElement("option");
+            emptyOpt.value = "";
+            emptyOpt.textContent = tType === "trip" ? "No confirmed trips found" : "No confirmed ledger entries found";
+            recordSelect.appendChild(emptyOpt);
+            populateFieldOptions();
+            return;
+          }
+          list.forEach(function (item) {
+            var opt = document.createElement("option");
+            opt.value = String(item.id);
+            if (tType === "trip") {
+              var desc = item.tripCode + " — " + item.deliveryAgentName + " (" + item.status + ", " + item.fullDispatched + " out";
+              if (item.deliveredCount !== null && item.deliveredCount !== undefined) {
+                desc += ", " + item.fullReturnedUndelivered + " back, " + item.emptyReturned + " empties";
+              }
+              desc += ")";
+              opt.textContent = desc;
+            } else {
+              opt.textContent =
+                item.transactionId +
+                " — " +
+                item.movementLabel +
+                " (Qty " +
+                item.quantity +
+                (item.relatedTripId ? ", Trip " + item.relatedTripId : "") +
+                ")";
+            }
+            recordSelect.appendChild(opt);
+          });
+          if (presetId && tType === (presetType || "trip")) {
+            recordSelect.value = presetId;
+          }
+          populateFieldOptions();
+        }
+
+        function renderAdminQueue() {
+          var queueRoot = document.getElementById("admin-queue-section");
+          if (!isAdmin) {
+            queueRoot.innerHTML = "";
+            return;
+          }
+
+          var pending = (correctionsData.requests || []).filter(function (r) {
+            return r.status === "pending";
+          });
+
+          if (pending.length === 0) {
+            queueRoot.innerHTML =
+              '<section class="section">' +
+              '<div class="section-header"><h2>Pending approval queue (0)</h2><p>No correction requests awaiting admin review.</p></div>' +
+              "</section>";
+            return;
+          }
+
+          var cardsHtml = pending
+            .map(function (req) {
+              var targetLink = req.targetType === "trip"
+                ? '<a href="trip-detail.html?id=' + encodeURIComponent(req.targetCode) + '"><strong>' + esc(req.targetCode) + "</strong></a>"
+                : "<strong>" + esc(req.targetCode) + "</strong>";
+              return (
+                '<article class="correction-compare" style="margin-bottom: var(--space-4);" data-req-card="' + esc(req.id) + '">' +
+                '<div class="correction-cols">' +
+                '<div class="correction-col correction-col-original">' +
+                '<div class="type-caption" style="text-transform:uppercase;letter-spacing:0.04em;">Original official value</div>' +
+                '<div class="correction-value correction-value-struck tabular-nums">' + Number(req.originalValue) + "</div>" +
+                '<div class="type-caption" style="margin-top:var(--space-2);">' + targetLink + " · " + esc(req.fieldLabel || FIELD_LABELS[req.fieldName] || req.fieldName) + "</div>" +
+                "</div>" +
+                '<div class="correction-col correction-col-requested">' +
+                '<div class="type-caption" style="text-transform:uppercase;letter-spacing:0.04em;color:var(--blue-600);font-weight:600;">Requested value</div>' +
+                '<div class="correction-value tabular-nums">' + Number(req.proposedValue) + "</div>" +
+                '<div class="type-caption" style="margin-top:var(--space-2);">Request ' + esc(req.requestCode) + " · Net delta: " + (Number(req.proposedValue) - Number(req.originalValue) >= 0 ? "+" : "") + (Number(req.proposedValue) - Number(req.originalValue)) + "</div>" +
+                "</div>" +
+                "</div>" +
+                '<div class="correction-meta">' +
+                '<div><strong>Reason:</strong> ' + esc(req.reason) + "</div>" +
+                '<div class="type-caption">Requested by <strong>' + esc(req.requestedByName) + "</strong> (" + esc(window.HPG_AUTH.getRoleLabel(req.requestedByRole)) + ") on " + esc(ui.formatIstTimestamp(req.requestedAt)) + "</div>" +
+                '<div class="field">' +
+                '<label class="field-label" for="review-comment-' + esc(req.id) + '">Admin review comment (optional)</label>' +
+                '<input id="review-comment-' + esc(req.id) + '" class="field-control field-control-compact" type="text" placeholder="Optional note recorded in audit history">' +
+                "</div>" +
+                '<div id="queue-err-' + esc(req.id) + '" class="alert alert-error is-hidden"><div class="alert-body">' + ui.ICONS.warning + '<span id="queue-err-text-' + esc(req.id) + '"></span></div></div>' +
+                '<div class="cluster">' +
+                '<button type="button" class="btn btn-primary" data-approve-id="' + esc(req.id) + '">Approve correction</button>' +
+                '<button type="button" class="btn btn-danger" data-reject-id="' + esc(req.id) + '">Reject request</button>' +
+                "</div>" +
+                "</div>" +
+                "</article>"
+              );
+            })
+            .join("");
+
+          queueRoot.innerHTML =
+            '<section class="section" aria-labelledby="admin-queue-heading">' +
+            '<div class="section-header">' +
+            '<h2 id="admin-queue-heading">Pending approval queue (' + pending.length + ")</h2>" +
+            "<p>Compare the original confirmed value with the requested correction before approving or rejecting.</p>" +
+            "</div>" +
+            cardsHtml +
+            "</section>";
+
+          queueRoot.querySelectorAll("[data-approve-id]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var reqId = btn.getAttribute("data-approve-id");
+              var commentEl = document.getElementById("review-comment-" + reqId);
+              var qErr = document.getElementById("queue-err-" + reqId);
+              var qErrText = document.getElementById("queue-err-text-" + reqId);
+              if (qErr) qErr.classList.add("is-hidden");
+              btn.disabled = true;
+
+              window.HPG_API.approveCorrectionRequest(
+                reqId,
+                commentEl ? commentEl.value.trim() : "",
+                shell.context.effectiveUser
+              ).then(function (res) {
+                btn.disabled = false;
+                if (!res.ok) {
+                  if (qErr && qErrText) {
+                    qErrText.textContent = res.error || "Could not approve request.";
+                    qErr.classList.remove("is-hidden");
+                  } else {
+                    ui.showToast(res.error || "Could not approve request.", true);
+                  }
+                  return;
+                }
+                ui.showToast("Correction approved and reversing + replacement entries recorded.", false);
+                loadAll();
+              });
+            });
+          });
+
+          queueRoot.querySelectorAll("[data-reject-id]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var reqId = btn.getAttribute("data-reject-id");
+              var commentEl = document.getElementById("review-comment-" + reqId);
+              var qErr = document.getElementById("queue-err-" + reqId);
+              var qErrText = document.getElementById("queue-err-text-" + reqId);
+              if (qErr) qErr.classList.add("is-hidden");
+              btn.disabled = true;
+
+              window.HPG_API.rejectCorrectionRequest(
+                reqId,
+                commentEl ? commentEl.value.trim() : "",
+                shell.context.effectiveUser
+              ).then(function (res) {
+                btn.disabled = false;
+                if (!res.ok) {
+                  if (qErr && qErrText) {
+                    qErrText.textContent = res.error || "Could not reject request.";
+                    qErr.classList.remove("is-hidden");
+                  }
+                  return;
+                }
+                ui.showToast("Correction request rejected; original record unchanged.", false);
+                loadAll();
+              });
+            });
+          });
+        }
+
+        function renderHistoryTable() {
+          var wrap = document.getElementById("corr-history-wrap");
+          var list = correctionsData.requests || [];
+          if (statusFilter !== "all") {
+            list = list.filter(function (r) { return r.status === statusFilter; });
+          }
+
+          if (list.length === 0) {
+            wrap.innerHTML =
+              '<div class="empty-state">' +
+              "<p>No correction requests match the current filter.</p>" +
+              "</div>";
+            return;
+          }
+
+          var rowsHtml = list
+            .map(function (r) {
+              var badgeCls =
+                r.status === "approved"
+                  ? "badge badge-confirmed"
+                  : r.status === "rejected"
+                    ? "badge badge-error"
+                    : "badge badge-pending";
+              var recordCell =
+                r.targetType === "trip"
+                  ? '<a href="trip-detail.html?id=' + encodeURIComponent(r.targetCode) + '"><strong>' + esc(r.targetCode) + "</strong></a>"
+                  : "<strong>" + esc(r.targetCode) + "</strong>";
+              var ledgerImpact =
+                r.reversingTransactionId && r.replacementTransactionId
+                  ? esc(r.reversingTransactionId + " / " + r.replacementTransactionId)
+                  : "—";
+
+              return (
+                "<tr>" +
+                "<td><strong>" + esc(r.requestCode) + '</strong><div class="type-caption">' + esc(ui.formatIstTimestamp(r.requestedAt)) + "</div></td>" +
+                '<td data-label="Record">' + recordCell + '<div class="type-caption">' + esc(r.targetType === "trip" ? "Delivery trip" : "Stock ledger") + "</div></td>" +
+                '<td data-label="Field">' + esc(r.fieldLabel || FIELD_LABELS[r.fieldName] || r.fieldName) + "</td>" +
+                '<td data-label="Change" class="tabular-nums"><span class="muted" style="text-decoration:line-through;">' + Number(r.originalValue) + "</span> &rarr; <strong>" + Number(r.proposedValue) + "</strong></td>" +
+                '<td data-label="Reason">' + esc(r.reason) + (r.reviewComment ? '<div class="type-caption">Admin note: ' + esc(r.reviewComment) + "</div>" : "") + "</td>" +
+                '<td data-label="Ledger entries" class="tabular-nums">' + ledgerImpact + "</td>" +
+                '<td data-label="Status"><span class="' + badgeCls + '">' + esc(r.status) + "</span></td>" +
+                '<td data-label="By">' + esc(r.requestedByName) + (r.reviewedByName ? '<div class="type-caption">Reviewed by ' + esc(r.reviewedByName) + "</div>" : "") + "</td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+
+          wrap.innerHTML =
+            '<table class="ledger ledger-responsive">' +
+            '<caption class="ledger-caption">Correction requests (' + list.length + ")</caption>" +
+            "<thead><tr>" +
+            '<th scope="col">Request</th>' +
+            '<th scope="col">Record</th>' +
+            '<th scope="col">Field</th>' +
+            '<th scope="col">Original &rarr; Proposed</th>' +
+            '<th scope="col">Reason</th>' +
+            '<th scope="col">Ledger impact</th>' +
+            '<th scope="col">Status</th>' +
+            '<th scope="col">People</th>' +
+            "</tr></thead>" +
+            "<tbody>" +
+            rowsHtml +
+            "</tbody></table>";
+        }
+
+        function loadAll() {
+          Promise.all([
+            window.HPG_API.getCorrectionTargets(),
+            window.HPG_API.getCorrections()
+          ]).then(function (results) {
+            if (results[0].ok) {
+              targetsData = results[0].data || { trips: [], ledgerEntries: [] };
+              if (presetType && typeSelect.querySelector('option[value="' + presetType + '"]')) {
+                typeSelect.value = presetType;
+              }
+              populateRecordSelect();
+            }
+            if (results[1].ok) {
+              correctionsData = results[1].data || { requests: [], pendingCount: 0 };
+              renderAdminQueue();
+              renderHistoryTable();
+            }
+          });
+        }
+
+        typeSelect.addEventListener("change", populateRecordSelect);
+        recordSelect.addEventListener("change", populateFieldOptions);
+        fieldSelect.addEventListener("change", updateOriginalPreview);
+        statusSelect.addEventListener("change", function () {
+          statusFilter = statusSelect.value;
+          renderHistoryTable();
+        });
+
+        document.getElementById("correction-form").addEventListener("submit", function (event) {
+          event.preventDefault();
+          errBox.classList.add("is-hidden");
+          okBox.classList.add("is-hidden");
+
+          var rec = getSelectedRecord();
+          if (!rec) {
+            errText.textContent = "Select a confirmed record first.";
+            errBox.classList.remove("is-hidden");
+            return;
+          }
+
+          var proposedVal = proposedInput.value;
+          var reasonVal = reasonInput.value.trim();
+          if (proposedVal === "") {
+            errText.textContent = "Enter the proposed value.";
+            errBox.classList.remove("is-hidden");
+            return;
+          }
+          if (reasonVal.length < 3) {
+            errText.textContent = "Enter a written reason (at least 3 characters).";
+            errBox.classList.remove("is-hidden");
+            return;
+          }
+
+          submitBtn.disabled = true;
+          window.HPG_API.createCorrectionRequest(
+            {
+              targetType: typeSelect.value,
+              targetId: Number(recordSelect.value),
+              targetCode: typeSelect.value === "trip" ? rec.tripCode : rec.transactionId,
+              originalValue: Number(originalInput.value),
+              fieldName: fieldSelect.value,
+              proposedValue: Number(proposedVal),
+              reason: reasonVal,
+              approveImmediately: Boolean(adminImmCheck && adminImmCheck.checked),
+              reviewComment: adminCommentInput ? adminCommentInput.value.trim() : ""
+            },
+            shell.context.effectiveUser
+          ).then(function (res) {
+            submitBtn.disabled = false;
+            if (!res.ok) {
+              errText.textContent = res.error || "Could not submit correction request.";
+              errBox.classList.remove("is-hidden");
+              return;
+            }
+            reasonInput.value = "";
+            proposedInput.value = "";
+            if (adminCommentInput) adminCommentInput.value = "";
+            okText.textContent =
+              res.data && res.data.reversingEntry
+                ? "Admin correction submitted & approved (" +
+                  res.data.request.requestCode +
+                  "). Ledger updated via " +
+                  res.data.reversingEntry.transactionId +
+                  " and " +
+                  res.data.replacementEntry.transactionId +
+                  "."
+                : "Correction request submitted (" +
+                  ((res.data && res.data.request && res.data.request.requestCode) || "pending") +
+                  "). Original record remains unchanged until admin approval.";
+            okBox.classList.remove("is-hidden");
+            loadAll();
+          });
+        });
+
+        loadAll();
+      });
+    })();
+  </script>
+</body>
+</html>

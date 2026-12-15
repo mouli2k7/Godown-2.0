@@ -25,11 +25,23 @@ function createDashboardRouter({ pool }) {
         const auditCountRes = await pool.query(
           "SELECT COUNT(*)::int AS audit_count FROM audit_log"
         );
+        let pendingCorrectionsCount = 0;
+        try {
+          const pendingCorrRes = await pool.query(
+            "SELECT COUNT(*)::int AS pending_count FROM correction_requests WHERE status = 'pending'"
+          );
+          pendingCorrectionsCount = Number(pendingCorrRes.rows[0]?.pending_count || 0);
+        } catch (corrErr) {
+          if (!/Unsupported query|Unhandled in-memory SQL/i.test(corrErr.message)) {
+            throw corrErr;
+          }
+        }
 
         payload.stats = {
           activeStaffCount: Number(usersCountRes.rows[0].active_count || 0),
           inactiveStaffCount: Number(usersCountRes.rows[0].inactive_count || 0),
           auditEntryCount: Number(auditCountRes.rows[0].audit_count || 0),
+          pendingCorrectionsCount,
           definedRolesCount: 6
         };
       }

@@ -418,12 +418,12 @@ describe("Phase 1 Backend: Auth, Sessions, RBAC, and Audit Log", () => {
       .send({ username: "office1", password: "OfficePassword1" });
     assert.equal(officeLogin.status, 200);
 
-    // Office staff CAN access dashboard API & page, with least-privilege module only
+    // Office staff CAN access dashboard API & page, with least-privilege modules only
     const dashApi = await officeAgent.get("/api/dashboard");
     assert.equal(dashApi.status, 200);
     assert.equal(dashApi.body.stats, null);
-    assert.equal(dashApi.body.modules.length, 1);
-    assert.equal(dashApi.body.modules[0].title, "My attendance");
+    assert.ok(dashApi.body.modules.some((m) => m.title === "My attendance"));
+    assert.ok(!dashApi.body.modules.some((m) => m.title === "Staff management and attendance"));
 
     const dashPage = await officeAgent.get("/pages/dashboard.html");
     assert.equal(dashPage.status, 200);

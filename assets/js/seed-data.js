@@ -476,7 +476,13 @@ window.HPG_SEED = {
       returnConfirmedAt: "2026-12-12T06:30:00Z",
       returnExceptionNote: "",
       status: "returned",
+      isCorrected: false,
+      correctionCount: 0,
+      lastCorrectedAt: null,
       createdAt: "2026-12-12T04:14:00Z"
     }
-  ]
+  ],
+
+  correctionRequests: [],
+  tripRevisions: []
 };

@@ -65,37 +65,81 @@
 
             var t = res.data.trip;
             var entries = res.data.ledgerEntries || [];
+            var revisions = res.data.revisions || [];
+            var pendingCorr = res.data.pendingCorrection || null;
+            var isConfirmedTrip = ["open", "returned", "returned_with_exception"].indexOf(t.status) !== -1;
             var badgeCls = t.status === "returned" ? "badge badge-confirmed"
               : t.status === "returned_with_exception" ? "badge badge-error"
               : t.status === "open" ? "badge badge-info"
               : "badge badge-pending";
+            var correctedBadge = t.isCorrected
+              ? ' <span class="badge badge-info">' + ui.ICONS.info + "Corrected (" + Number(t.correctionCount || revisions.length || 1) + ")</span>"
+              : "";
 
-            var canCancel = t.status === "pending" && !isDelivery && (role === "admin" || String(t.dispatchRecordedById) === String(shell.context.effectiveUser.id));
+            var canCancel = t.status === "pending" && !isDelivery && role !== "office" && (role === "admin" || String(t.dispatchRecordedById) === String(shell.context.effectiveUser.id));
 
             var ledgerRows = entries.length === 0
               ? '<p class="muted">No ledger entries linked yet (trip is pending or cancelled).</p>'
               : '<div class="ledger-wrap"><table class="ledger ledger-responsive"><thead><tr>' +
-                '<th scope="col">ID</th><th scope="col">Movement</th><th scope="col">Category</th><th scope="col" class="num">Qty</th><th scope="col">Time</th>' +
+                '<th scope="col">ID</th><th scope="col">Movement</th><th scope="col">Category</th><th scope="col" class="num">Qty</th><th scope="col">Kind</th><th scope="col">Time</th>' +
                 "</tr></thead><tbody>" +
                 entries.map(function (e) {
                   var fromH = e.fromCategory ? ui.renderCylinderChip(e.fromCategory) : "External";
                   var toH = e.toCategory ? ui.renderCylinderChip(e.toCategory) : "Write-off";
-                  return "<tr><td><strong>" + esc(e.transactionId) + "</strong></td><td data-label=\"Movement\">" + esc(e.movementLabel) + "</td><td data-label=\"Category\">" + fromH + " &rarr; " + toH + "</td><td data-label=\"Qty\" class=\"num tabular-nums\"><strong>" + Number(e.quantity) + "</strong></td><td data-label=\"Time\" class=\"tabular-nums\">" + esc(ui.formatIstTimestamp(e.occurredAt)) + "</td></tr>";
+                  var kindLabel = e.entryKind === "reversal" ? "Reversal" : e.entryKind === "replacement" ? "Replacement" : "Confirmed";
+                  return "<tr><td><strong>" + esc(e.transactionId) + "</strong></td><td data-label=\"Movement\">" + esc(e.movementLabel) + "</td><td data-label=\"Category\">" + fromH + " &rarr; " + toH + "</td><td data-label=\"Qty\" class=\"num tabular-nums\"><strong>" + Number(e.quantity) + "</strong></td><td data-label=\"Kind\">" + esc(kindLabel) + "</td><td data-label=\"Time\" class=\"tabular-nums\">" + esc(ui.formatIstTimestamp(e.occurredAt)) + "</td></tr>";
                 }).join("") +
                 "</tbody></table></div>";
+
+            var pendingBanner = pendingCorr
+              ? '<section class="section"><div class="alert alert-info"><div class="alert-body">' +
+                ui.ICONS.info +
+                "<span><strong>Correction pending review (" + esc(pendingCorr.requestCode) + "):</strong> " +
+                esc(pendingCorr.fieldName) + " " + Number(pendingCorr.originalValue) + " &rarr; " + Number(pendingCorr.proposedValue) +
+                " (" + esc(pendingCorr.reason) + "). Requested by " + esc(pendingCorr.requestedByName) + ". Original figures stay unchanged until approved.</span></div></div></section>"
+              : "";
+
+            var revisionSection =
+              '<section class="section">' +
+              '<div class="section-header"><h2>Correction &amp; revision history</h2><p>Original confirmed figures are always preserved when an approved correction changes this trip.</p></div>' +
+              (revisions.length === 0
+                ? '<p class="muted">No approved corrections have been applied to this trip.</p>'
+                : '<ul class="timeline">' +
+                  revisions.map(function (rev) {
+                    return (
+                      '<li class="timeline-item">' +
+                      '<div class="timeline-time">' + esc(ui.formatIstTimestamp(rev.appliedAt)) + "</div>" +
+                      '<div class="timeline-title">' + esc(rev.fieldName) + ": " + Number(rev.oldValue) + " &rarr; " + Number(rev.newValue) +
+                      (rev.oldDeliveredCount !== null && rev.newDeliveredCount !== null && rev.oldDeliveredCount !== rev.newDeliveredCount
+                        ? " (Delivered: " + Number(rev.oldDeliveredCount) + " &rarr; " + Number(rev.newDeliveredCount) + ")"
+                        : "") +
+                      "</div>" +
+                      '<div class="timeline-detail">' +
+                      "Requested by <strong>" + esc(rev.requestedByName) + "</strong> · Approved by <strong>" + esc(rev.approvedByName) + "</strong><br>" +
+                      "Reason: " + esc(rev.reason) +
+                      (rev.reviewComment ? " · Admin note: " + esc(rev.reviewComment) : "") +
+                      (rev.reversingTransactionId ? " · Ledger: " + esc(rev.reversingTransactionId + " + " + rev.replacementTransactionId) : "") +
+                      "</div>" +
+                      "</li>"
+                    );
+                  }).join("") +
+                  "</ul>") +
+              "</section>";
 
             root.innerHTML =
               '<div class="page-header">' +
               "<div>" +
-              "<h1>Trip " + esc(t.tripCode) + "</h1>" +
+              "<h1>Trip " + esc(t.tripCode) + correctedBadge + "</h1>" +
               '<p class="page-subtitle">Delivery agent: ' + esc(t.deliveryAgentName) + " (" + esc(t.deliveryAgentCode) + ")</p>" +
               "</div>" +
               '<div class="page-actions">' +
               '<a class="btn btn-secondary" href="trips.html">Back to trips</a>' +
-              (t.status === "open" && !isDelivery ? '<a class="btn btn-primary" href="return.html">Record return</a>' : "") +
+              (t.status === "open" && !isDelivery && role !== "office" ? '<a class="btn btn-primary" href="return.html">Record return</a>' : "") +
+              (isConfirmedTrip && !pendingCorr ? '<a class="btn btn-secondary" href="corrections.html?targetType=trip&targetId=' + encodeURIComponent(t.id) + '">Request correction</a>' : "") +
               (canCancel ? '<button type="button" id="detail-cancel-btn" class="btn btn-danger">Cancel pending</button>' : "") +
               "</div>" +
               "</div>" +
+              pendingBanner +
               '<section class="section">' +
               '<div class="tally">' +
               '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(t.fullDispatched) + '</div><div class="tally-label">Full dispatched</div></div>' +
@@ -109,7 +153,7 @@
                 : "") +
               '<section class="section">' +
               '<div class="review-summary">' +
-              '<div class="review-row"><span class="review-label">Status</span><span class="review-value"><span class="' + badgeCls + '">' + esc(t.status) + "</span></span></div>" +
+              '<div class="review-row"><span class="review-label">Status</span><span class="review-value"><span class="' + badgeCls + '">' + esc(t.status) + "</span>" + correctedBadge + "</span></div>" +
               '<div class="review-row"><span class="review-label">Dispatch time</span><span class="review-value tabular-nums">' + esc(t.dispatchAt ? ui.formatIstTimestamp(t.dispatchAt) : "Not confirmed") + "</span></div>" +
               '<div class="review-row"><span class="review-label">Dispatch verification</span><span class="review-value">' + esc(t.dispatchVerificationMethod || "pending") + (t.dispatchManualReason ? " (" + esc(t.dispatchManualReason) + ")" : "") + "</span></div>" +
               '<div class="review-row"><span class="review-label">Return time</span><span class="review-value tabular-nums">' + esc(t.returnAt ? ui.formatIstTimestamp(t.returnAt) : "Not returned yet") + "</span></div>" +
@@ -120,8 +164,9 @@
               '<div class="review-row"><span class="review-label">Return verification</span><span class="review-value">' + esc(t.returnVerificationMethod || "—") + (t.returnManualReason ? " (" + esc(t.returnManualReason) + ")" : "") + "</span></div>" +
               "</div>" +
               "</section>" +
+              revisionSection +
               '<section class="section">' +
-              '<div class="section-header"><h2>Linked stock ledger entries</h2><p>Written atomically when dispatch and return were confirmed.</p></div>' +
+              '<div class="section-header"><h2>Linked stock ledger entries</h2><p>Written atomically when dispatch, return, and approved corrections were confirmed.</p></div>' +
               ledgerRows +
               "</section>";
 

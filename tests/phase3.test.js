@@ -180,7 +180,7 @@ function createPhase3InMemoryPool() {
       return { rows: [row] };
     }
 
-    if (/SELECT from_category, to_category, quantity FROM stock_ledger_entries/i.test(normalized)) {
+    if (/SELECT (?:id, )?from_category, to_category, quantity/i.test(normalized)) {
       return {
         rows: stockLedger.filter((r) => r.confirmation_status === "confirmed")
       };
@@ -192,7 +192,7 @@ function createPhase3InMemoryPool() {
       };
     }
 
-    if (/SELECT movement_type, quantity, occurred_at, related_employee_id FROM stock_ledger_entries/i.test(normalized)) {
+    if (/SELECT (?:id, )?movement_type, quantity, occurred_at, related_employee_id/i.test(normalized)) {
       return {
         rows: stockLedger.filter(
           (r) =>
@@ -217,21 +217,59 @@ function createPhase3InMemoryPool() {
     }
 
     if (/INSERT INTO stock_ledger_entries/i.test(normalized)) {
-      const [
-        movement_type,
-        cylinder_status,
-        from_category,
-        to_category,
-        quantity,
-        occurred_at,
-        related_employee_id,
-        related_trip_id,
-        recorded_by,
-        audit_ref,
-        count_id,
-        notes,
-        idempotency_key
-      ] = params;
+      let movement_type;
+      let cylinder_status;
+      let from_category;
+      let to_category;
+      let quantity;
+      let occurred_at;
+      let related_employee_id;
+      let related_trip_id;
+      let recorded_by;
+      let audit_ref;
+      let count_id;
+      let entry_kind = "normal";
+      let reverses_entry_id = null;
+      let correction_request_id = null;
+      let notes;
+      let idempotency_key;
+
+      if (params.length >= 16) {
+        [
+          movement_type,
+          cylinder_status,
+          from_category,
+          to_category,
+          quantity,
+          occurred_at,
+          related_employee_id,
+          related_trip_id,
+          recorded_by,
+          audit_ref,
+          count_id,
+          entry_kind,
+          reverses_entry_id,
+          correction_request_id,
+          notes,
+          idempotency_key
+        ] = params;
+      } else {
+        [
+          movement_type,
+          cylinder_status,
+          from_category,
+          to_category,
+          quantity,
+          occurred_at,
+          related_employee_id,
+          related_trip_id,
+          recorded_by,
+          audit_ref,
+          count_id,
+          notes,
+          idempotency_key
+        ] = params;
+      }
 
       if (idempotency_key && stockLedger.some((r) => r.idempotency_key === idempotency_key)) {
         throw new Error("duplicate key value violates unique constraint idx_stock_ledger_idempotency");
@@ -253,6 +291,9 @@ function createPhase3InMemoryPool() {
         recorded_by,
         audit_ref,
         count_id,
+        entry_kind,
+        reverses_entry_id,
+        correction_request_id,
         notes,
         idempotency_key,
         created_at: new Date().toISOString()
@@ -452,12 +493,14 @@ describe("Phase 3: Append-only Cylinder Stock Ledger, Derived Balances, Physical
 
     const officeAgent = request.agent(app);
     await officeAgent.post("/api/auth/login").send({ username: "office1", password: "OfficePassword1" });
-    assert.equal((await officeAgent.get("/api/stock/balances")).status, 403);
-    assert.equal((await officeAgent.get("/api/stock/ledger")).status, 403);
+    // Phase 5 gives office read-only access to balances & ledger, 403 on counts and mutations
+    assert.equal((await officeAgent.get("/api/stock/balances")).status, 200);
+    assert.equal((await officeAgent.get("/api/stock/ledger")).status, 200);
     assert.equal((await officeAgent.get("/api/stock/counts")).status, 403);
-    assert.equal((await officeAgent.get("/pages/stock.html")).status, 403);
-    assert.equal((await officeAgent.get("/pages/stock-ledger.html")).status, 403);
+    assert.equal((await officeAgent.get("/pages/stock.html")).status, 200);
+    assert.equal((await officeAgent.get("/pages/stock-ledger.html")).status, 200);
     assert.equal((await officeAgent.get("/pages/stock-count.html")).status, 403);
+    assert.equal((await officeAgent.post("/api/stock/movements").send({ movementType: "plant_full_receipt", quantity: 1 })).status, 403);
 
     const deliverySession = request.agent(app);
     await deliverySession.post("/api/auth/login").send({ username: "delivery1", password: "DeliveryPassword1" });

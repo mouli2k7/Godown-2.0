@@ -71,6 +71,9 @@ function formatTripRow(row, userMap) {
     undeliveredReason: row.undelivered_reason || "",
     returnFullLedgerEntryId: row.return_full_ledger_entry_id ? Number(row.return_full_ledger_entry_id) : null,
     returnEmptyLedgerEntryId: row.return_empty_ledger_entry_id ? Number(row.return_empty_ledger_entry_id) : null,
+    isCorrected: Boolean(row.is_corrected),
+    correctionCount: Number(row.correction_count || 0),
+    lastCorrectedAt: row.last_corrected_at || null,
     status: row.status,
     createdAt: row.created_at
   };
@@ -356,13 +359,30 @@ async function getTripDetail(pool, actor, idParam) {
     tripRow.return_empty_ledger_entry_id
   ].filter(Boolean);
 
-  const ledgerRes = await pool.query(
-    `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
-            quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-            recorded_by, audit_ref, count_id, notes, created_at
-     FROM stock_ledger_entries
-     ORDER BY occurred_at ASC, id ASC`
-  );
+  const [ledgerRes, revRes, pendingRes] = await Promise.all([
+    pool.query(
+      `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+              quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+              recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+              notes, created_at
+       FROM stock_ledger_entries
+       ORDER BY occurred_at ASC, id ASC`
+    ),
+    pool.query(
+      `SELECT *
+       FROM trip_revisions
+       WHERE trip_id = $1
+       ORDER BY applied_at DESC, id DESC`,
+      [Number(tripRow.id)]
+    ),
+    pool.query(
+      `SELECT id, request_code, field_name, original_value, proposed_value, reason, requested_by, requested_at, status
+       FROM correction_requests
+       WHERE target_type = 'trip' AND target_id = $1 AND status = 'pending'
+       LIMIT 1`,
+      [Number(tripRow.id)]
+    )
+  ]);
 
   const linkedLedgerEntries = ledgerRes.rows
     .filter(
@@ -372,7 +392,46 @@ async function getTripDetail(pool, actor, idParam) {
     )
     .map((r) => formatLedgerRow(r, userMap));
 
-  return { status: 200, trip, ledgerEntries: linkedLedgerEntries };
+  const revisions = revRes.rows.map((rev) => {
+    const reqUser = rev.requested_by ? userMap.get(Number(rev.requested_by)) : null;
+    const appUser = rev.approved_by ? userMap.get(Number(rev.approved_by)) : null;
+    return {
+      id: Number(rev.id),
+      correctionRequestId: Number(rev.correction_request_id),
+      fieldName: rev.field_name,
+      oldValue: Number(rev.old_value),
+      newValue: Number(rev.new_value),
+      oldDeliveredCount: rev.old_delivered_count !== null && rev.old_delivered_count !== undefined ? Number(rev.old_delivered_count) : null,
+      newDeliveredCount: rev.new_delivered_count !== null && rev.new_delivered_count !== undefined ? Number(rev.new_delivered_count) : null,
+      oldStatus: rev.old_status,
+      newStatus: rev.new_status,
+      reversingTransactionId: rev.reversing_transaction_id || "",
+      replacementTransactionId: rev.replacement_transaction_id || "",
+      requestedByName: reqUser ? reqUser.name : "Staff",
+      approvedByName: appUser ? appUser.name : "Admin",
+      reason: rev.reason,
+      reviewComment: rev.review_comment || "",
+      appliedAt: rev.applied_at
+    };
+  });
+
+  const pendingRow = pendingRes.rows[0] || null;
+  const pendingCorrection = pendingRow
+    ? {
+        id: Number(pendingRow.id),
+        requestCode: pendingRow.request_code || `COR-${String(Number(pendingRow.id)).padStart(4, "0")}`,
+        fieldName: pendingRow.field_name,
+        originalValue: Number(pendingRow.original_value),
+        proposedValue: Number(pendingRow.proposed_value),
+        reason: pendingRow.reason,
+        requestedByName: pendingRow.requested_by && userMap.get(Number(pendingRow.requested_by))
+          ? userMap.get(Number(pendingRow.requested_by)).name
+          : "Staff",
+        requestedAt: pendingRow.requested_at
+      }
+    : null;
+
+  return { status: 200, trip, ledgerEntries: linkedLedgerEntries, revisions, pendingCorrection };
 }
 
 async function createPendingDispatch(pool, payload, actor) {
@@ -900,6 +959,7 @@ async function confirmReturn(pool, scannerAdapter, idParam, payload, actor) {
 }
 
 module.exports = {
+  formatTripRow,
   listDeliveryAgentsForDispatch,
   listTrips,
   getTripDetail,

@@ -172,10 +172,10 @@ function createPhase4InMemoryPool() {
       return { rows: [row] };
     }
 
-    if (/SELECT from_category, to_category, quantity FROM stock_ledger_entries/i.test(normalized)) {
+    if (/SELECT (?:id, )?from_category, to_category, quantity/i.test(normalized)) {
       return { rows: stockLedger.filter((r) => r.confirmation_status === "confirmed") };
     }
-    if (/SELECT movement_type, quantity, occurred_at, related_employee_id FROM stock_ledger_entries/i.test(normalized)) {
+    if (/SELECT (?:id, )?movement_type, quantity, occurred_at, related_employee_id/i.test(normalized)) {
       return {
         rows: stockLedger.filter(
           (r) =>
@@ -184,6 +184,12 @@ function createPhase4InMemoryPool() {
             ["dispatch_out", "return_full_undelivered", "return_empty"].includes(r.movement_type)
         )
       };
+    }
+    if (/FROM trip_revisions/i.test(normalized)) {
+      return { rows: [] };
+    }
+    if (/FROM correction_requests/i.test(normalized)) {
+      return { rows: [] };
     }
     if (/SELECT movement_type, quantity, occurred_at FROM stock_ledger_entries/i.test(normalized)) {
       return { rows: stockLedger.filter((r) => r.confirmation_status === "confirmed") };
@@ -196,7 +202,12 @@ function createPhase4InMemoryPool() {
       return { rows: [...stockLedger] };
     }
     if (/INSERT INTO stock_ledger_entries/i.test(normalized)) {
-      const [movement_type, cylinder_status, from_category, to_category, quantity, occurred_at, related_employee_id, related_trip_id, recorded_by, audit_ref, count_id, notes, idempotency_key] = params;
+      let movement_type, cylinder_status, from_category, to_category, quantity, occurred_at, related_employee_id, related_trip_id, recorded_by, audit_ref, count_id, entry_kind = "normal", reverses_entry_id = null, correction_request_id = null, notes, idempotency_key;
+      if (params.length >= 16) {
+        [movement_type, cylinder_status, from_category, to_category, quantity, occurred_at, related_employee_id, related_trip_id, recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id, notes, idempotency_key] = params;
+      } else {
+        [movement_type, cylinder_status, from_category, to_category, quantity, occurred_at, related_employee_id, related_trip_id, recorded_by, audit_ref, count_id, notes, idempotency_key] = params;
+      }
       const id = nextLedgerId++;
       const row = {
         id,
@@ -213,6 +224,9 @@ function createPhase4InMemoryPool() {
         recorded_by,
         audit_ref,
         count_id,
+        entry_kind,
+        reverses_entry_id,
+        correction_request_id,
         notes,
         idempotency_key,
         created_at: new Date().toISOString()
@@ -417,9 +431,12 @@ describe("Phase 4: Delivery Trips and Fingerprint Confirmation", () => {
   it("enforces role permissions (403 for wrong roles, delivery sees only own trips)", async () => {
     const officeSession = request.agent(simApp);
     await officeSession.post("/api/auth/login").send({ username: "office1", password: "OfficePassword1" });
-    assert.equal((await officeSession.get("/api/trips")).status, 403);
+    // Phase 5 grants office read-only trips access (403 on dispatch/return mutations)
+    assert.equal((await officeSession.get("/api/trips")).status, 200);
     assert.equal((await officeSession.get("/pages/dispatch.html")).status, 403);
-    assert.equal((await officeSession.get("/pages/trips.html")).status, 403);
+    assert.equal((await officeSession.get("/pages/return.html")).status, 403);
+    assert.equal((await officeSession.get("/pages/trips.html")).status, 200);
+    assert.equal((await officeSession.post("/api/trips/dispatch-pending").send({ deliveryAgentId: agent1.id, fullDispatched: 5 })).status, 403);
 
     const driverSession = request.agent(simApp);
     await driverSession.post("/api/auth/login").send({ username: "driver1", password: "DriverPassword1" });

@@ -13,6 +13,8 @@
     stockLedger: "hpg_stock_ledger",
     physicalCounts: "hpg_physical_counts",
     trips: "hpg_trips",
+    corrections: "hpg_corrections",
+    tripRevisions: "hpg_trip_revisions",
     session: "hpg_session",
     roleOverride: "hpg_role_override"
   };
@@ -62,7 +64,7 @@
   }
 
   function ensureSeeded() {
-    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], dealership: {} };
+    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [], dealership: {} };
     if (readStorage(KEYS.employees) === undefined) writeStorage(KEYS.employees, seed.employees || []);
     if (readStorage(KEYS.auditLog) === undefined) writeStorage(KEYS.auditLog, seed.auditLog || []);
     if (readStorage(KEYS.fingers) === undefined) writeStorage(KEYS.fingers, seed.fingers || {});
@@ -70,6 +72,8 @@
     if (readStorage(KEYS.stockLedger) === undefined) writeStorage(KEYS.stockLedger, seed.stockLedger || []);
     if (readStorage(KEYS.physicalCounts) === undefined) writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
     if (readStorage(KEYS.trips) === undefined) writeStorage(KEYS.trips, seed.trips || []);
+    if (readStorage(KEYS.corrections) === undefined) writeStorage(KEYS.corrections, seed.correctionRequests || []);
+    if (readStorage(KEYS.tripRevisions) === undefined) writeStorage(KEYS.tripRevisions, seed.tripRevisions || []);
   }
 
   function computeProtoStockBalances(entries) {
@@ -976,9 +980,14 @@
       return Promise.resolve({ ok: true, record: target });
     },
 
-    getAuditLog: function () {
+    getAuditLog: function (filters) {
       if (isServerMode()) {
-        return apiFetch("/api/audit-log", { method: "GET" }).then(function (res) {
+        var params = new URLSearchParams();
+        Object.keys(filters || {}).forEach(function (k) {
+          if (filters[k] && filters[k] !== "all") params.set(k, filters[k]);
+        });
+        var qs = params.toString();
+        return apiFetch("/api/audit-log" + (qs ? "?" + qs : ""), { method: "GET" }).then(function (res) {
           return res.ok ? (res.data.entries || []) : [];
         });
       }
@@ -1291,7 +1300,13 @@
       var ledger = (readStorage(KEYS.stockLedger) || []).filter(function (l) {
         return l.relatedTripId === target.tripCode;
       });
-      return Promise.resolve({ ok: true, data: { trip: target, ledgerEntries: ledger } });
+      var revs = (readStorage(KEYS.tripRevisions) || []).filter(function (r) {
+        return String(r.tripId) === String(target.id);
+      });
+      var pending = (readStorage(KEYS.corrections) || []).filter(function (c) {
+        return c.targetType === "trip" && String(c.targetId) === String(target.id) && c.status === "pending";
+      })[0] || null;
+      return Promise.resolve({ ok: true, data: { trip: target, ledgerEntries: ledger, revisions: revs, pendingCorrection: pending } });
     },
 
     createPendingDispatch: function (payload, actor) {
@@ -1475,9 +1490,135 @@
       writeStorage(KEYS.roleOverride, role);
     },
 
+    getCorrectionTargets: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/corrections/targets", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load records." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var trips = (readStorage(KEYS.trips) || []).filter(function (t) {
+        return t.status === "open" || t.status === "returned" || t.status === "returned_with_exception";
+      });
+      var entries = (readStorage(KEYS.stockLedger) || []).filter(function (e) {
+        return !e.entryKind || e.entryKind === "normal";
+      });
+      return Promise.resolve({ ok: true, data: { trips: trips, ledgerEntries: entries } });
+    },
+
+    getCorrections: function (filters) {
+      if (isServerMode()) {
+        var params = new URLSearchParams();
+        if (filters && filters.status && filters.status !== "all") params.set("status", filters.status);
+        var qs = params.toString();
+        return apiFetch("/api/corrections" + (qs ? "?" + qs : ""), { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load correction requests." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = clone(readStorage(KEYS.corrections) || []);
+      var pendingCount = list.filter(function (r) { return r.status === "pending"; }).length;
+      if (filters && filters.status && filters.status !== "all") {
+        list = list.filter(function (r) { return r.status === filters.status; });
+      }
+      return Promise.resolve({ ok: true, data: { requests: list, pendingCount: pendingCount } });
+    },
+
+    createCorrectionRequest: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/corrections", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not submit correction request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.corrections) || [];
+      var existing = list.filter(function (r) {
+        return r.targetType === payload.targetType && String(r.targetId) === String(payload.targetId) && r.status === "pending";
+      });
+      if (existing.length > 0) {
+        return Promise.resolve({ ok: false, status: 409, error: "A pending correction request already exists for this record." });
+      }
+      var nextId = list.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var code = "COR-" + String(nextId).padStart(4, "0");
+      var reqItem = {
+        id: nextId,
+        requestCode: code,
+        targetType: payload.targetType,
+        targetId: Number(payload.targetId),
+        targetCode: payload.targetCode || (payload.targetType === "trip" ? "T-" + String(payload.targetId).padStart(4, "0") : "L-" + String(payload.targetId).padStart(4, "0")),
+        fieldName: payload.fieldName || "quantity",
+        fieldLabel: payload.fieldName || "Quantity",
+        originalValue: Number(payload.originalValue || 0),
+        proposedValue: Number(payload.proposedValue || 0),
+        reason: payload.reason || "",
+        status: payload.approveImmediately && actor && actor.role === "admin" ? "approved" : "pending",
+        requestedByName: actor ? actor.name : "Staff",
+        requestedByRole: actor ? actor.role : "godown",
+        requestedAt: new Date().toISOString(),
+        reviewedByName: payload.approveImmediately && actor && actor.role === "admin" ? actor.name : null,
+        reviewedAt: payload.approveImmediately && actor && actor.role === "admin" ? new Date().toISOString() : null,
+        reviewComment: payload.reviewComment || "",
+        reversingTransactionId: null,
+        replacementTransactionId: null
+      };
+      list.unshift(reqItem);
+      writeStorage(KEYS.corrections, list);
+      return Promise.resolve({ ok: true, data: { request: reqItem, status: reqItem.status } });
+    },
+
+    approveCorrectionRequest: function (id, comment, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/corrections/" + encodeURIComponent(id) + "/approve", {
+          method: "POST",
+          body: JSON.stringify({ comment: comment || "" })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not approve correction request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.corrections) || [];
+      var target = list.filter(function (r) { return String(r.id) === String(id); })[0];
+      if (!target || target.status !== "pending") return Promise.resolve({ ok: false, error: "Pending request not found." });
+      target.status = "approved";
+      target.reviewedByName = actor ? actor.name : "Admin";
+      target.reviewedAt = new Date().toISOString();
+      target.reviewComment = comment || "";
+      writeStorage(KEYS.corrections, list);
+      return Promise.resolve({ ok: true, data: { request: target } });
+    },
+
+    rejectCorrectionRequest: function (id, comment, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/corrections/" + encodeURIComponent(id) + "/reject", {
+          method: "POST",
+          body: JSON.stringify({ comment: comment || "" })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not reject correction request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.corrections) || [];
+      var target = list.filter(function (r) { return String(r.id) === String(id); })[0];
+      if (!target || target.status !== "pending") return Promise.resolve({ ok: false, error: "Pending request not found." });
+      target.status = "rejected";
+      target.reviewedByName = actor ? actor.name : "Admin";
+      target.reviewedAt = new Date().toISOString();
+      target.reviewComment = comment || "";
+      writeStorage(KEYS.corrections, list);
+      return Promise.resolve({ ok: true, data: { request: target } });
+    },
+
     resetSampleData: function () {
       if (isServerMode()) return Promise.resolve(false);
-      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [] };
+      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [] };
       writeStorage(KEYS.employees, seed.employees || []);
       writeStorage(KEYS.auditLog, seed.auditLog || []);
       writeStorage(KEYS.fingers, seed.fingers || {});
@@ -1485,6 +1626,8 @@
       writeStorage(KEYS.stockLedger, seed.stockLedger || []);
       writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
       writeStorage(KEYS.trips, seed.trips || []);
+      writeStorage(KEYS.corrections, seed.correctionRequests || []);
+      writeStorage(KEYS.tripRevisions, seed.tripRevisions || []);
       removeStorage(KEYS.roleOverride);
       writeStorage(KEYS.session, { employeeId: "EMP-001", signedOut: false });
       return Promise.resolve(true);

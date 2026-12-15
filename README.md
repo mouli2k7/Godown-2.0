@@ -627,13 +627,15 @@ A dispatch and return are associated with the correct employee and trip, and inv
 
 ### Tasks
 
-- [ ] Build correction-request forms.
-- [ ] Record the original value and the proposed correction with a reason.
-- [ ] Keep the original record unchanged while a request is pending.
-- [ ] Let the administrator approve or reject requests.
-- [ ] Apply approved changes through controlled operations only.
-- [ ] Maintain the history of decisions and changes.
-- [ ] Make sure godown staff cannot directly edit confirmed transactions.
+- [x] Build correction-request forms.
+- [x] Record the original value and the proposed correction with a reason.
+- [x] Keep the original record unchanged while a request is pending.
+- [x] Let the administrator approve or reject requests.
+- [x] Apply approved changes through controlled operations only.
+- [x] Maintain the history of decisions and changes.
+- [x] Make sure godown staff cannot directly edit confirmed transactions.
+
+> **Scope note:** Covers confirmed dispatches/returns (`trips`) and confirmed `stock_ledger_entries`. Attendance corrections remain **TBD** (handled via Phase 2 manual entries). Direct `UPDATE`/`DELETE` on confirmed records is locked in both API routes (`403`) and PostgreSQL triggers for every role including admin; admin-initiated corrections go through `correction_requests`.
 
 ### Example workflow
 
@@ -1024,6 +1026,7 @@ hp-gas-management/
 | 1.1 (Phase 2) | December 2026 | Built Phase 2 Staff Profiles & Attendance (backend + frontend): `002_phase2_attendance.sql` (`godown_manager` role, `joined_date`, `fingerprint_templates`, `attendance_records`), `assets/js/scanner-sim.js` (`enroll`/`identify` adapter), `backend/src/routes/employees.js` & `attendance.js` (UTC storage, `Asia/Kolkata` display, 1-minute repeat-scan ignore, one check-in/out per day, admin forgotten check-out, office pending manual entry & admin approval/rejection, server-side RBAC, audit logging), `pages/staff-profile.html`, `finger-enrollment.html`, `attendance-kiosk.html`, `attendance.html`, updated `docs/permissions.md` & tests |
 | 1.1 (Phase 2 Fix) | December 2026 | Enforced honest scanner availability via `SCANNER_MODE` (`none` default, `simulator` dev/demo-only blocked when `NODE_ENV=production`, `device` reserved/not implemented). Added `003_scanner_mode_tracking.sql` (`is_simulated` flag on templates and attendance), `backend/src/services/scannerAdapter.js`, `GET /api/scanner/status`, unavailable/manual-fallback UI + "Check scanner again" button on enrollment & kiosk pages, `backend/scripts/cleanup-simulator.js` dry-run/confirm cleanup script, updated `docs/hardware-validation.md`, and added `tests/scanner-mode.test.js` |
 | 1.1 (Phase 3) | December 2026 | Built Phase 3 Cylinder Stock Ledger (backend + frontend): [docs/inventory-model.md](docs/inventory-model.md) (6 categories + 10 double-entry movements + worked examples), `004_phase3_stock_ledger.sql` (append-only `stock_ledger_entries` with `UPDATE`/`DELETE` triggers and `physical_stock_counts`), `backend/src/services/stockService.js` & `backend/src/routes/stock.js` (ledger-derived balances, negative balance rejection, `idempotencyKey` duplicate protection, per-agent discrepancy breakdown, server RBAC), `pages/stock.html`, `pages/stock-ledger.html`, `pages/stock-count.html`, explicit `npm run seed:demo` script, updated `docs/permissions.md`, and `tests/phase3.test.js` |
-| 1.1 (Phase 4) | December 2026 | Built Phase 4 Delivery Trips & Fingerprint Confirmation (backend + frontend): `005_phase4_trips.sql` & `006_trip_undelivered_reason.sql` (`trips` table with one-active-trip-per-agent constraint, idempotency keys, and optional `undelivered_reason`), `backend/src/services/tripService.js` & `backend/src/routes/trips.js` (atomic dispatch/return confirmation + ledger entries in one transaction, `delivered` & duration calculation, `SCANNER_MODE` enforcement, wrong-agent rejection, admin manual fallback, exception flagging), `pages/dispatch.html`, `pages/return.html`, `pages/trips.html`, `pages/trip-detail.html`, mobile bottom tabs, updated `docs/permissions.md` & `docs/workflows.md`, and `tests/phase4.test.js` (real scanner device integration still pending) |
+| `1.1 (Phase 4)` | December 2026 | Built Phase 4 Delivery Trips & Fingerprint Confirmation (backend + frontend): `005_phase4_trips.sql` & `006_trip_undelivered_reason.sql` (`trips` table with one-active-trip-per-agent constraint, idempotency keys, and optional `undelivered_reason`), `backend/src/services/tripService.js` & `backend/src/routes/trips.js` (atomic dispatch/return confirmation + ledger entries in one transaction, `delivered` & duration calculation, `SCANNER_MODE` enforcement, wrong-agent rejection, admin manual fallback, exception flagging), `pages/dispatch.html`, `pages/return.html`, `pages/trips.html`, `pages/trip-detail.html`, mobile bottom tabs, updated `docs/permissions.md` & `docs/workflows.md`, and `tests/phase4.test.js` (real scanner device integration still pending) |
+| 1.1 (Phase 5) | December 2026 | Built Phase 5 Correction Requests & Audit History (backend + frontend): `007_phase5_corrections.sql` (`correction_requests` with 1-pending-per-record index, `trip_revisions`, `entry_kind`/`reverses_entry_id`/`correction_request_id` on `stock_ledger_entries`, `corrected_after_close` flag on `physical_stock_counts`, and DB triggers blocking direct confirmed trip edits), `backend/src/services/correctionService.js` & `backend/src/routes/corrections.js` (locked direct edit endpoints `403`, negative-balance guard, atomic reversing + replacement entries, admin-initiated corrections through same mechanism, closing count discrepancy recomputation), `pages/corrections.html`, extended `pages/audit-log.html` (per-record & overall timelines with date/person/type/record filters), `pages/trip-detail.html` (`Corrected` badge + revision history), `pages/stock-count.html` (`Corrected after close` badge + recomputed diff), admin dashboard pending count, read-only `office` access to trips/ledger, updated `docs/permissions.md` & `docs/workflows.md`, and `tests/phase5.test.js` (attendance corrections remain TBD) |
 
 > Future additions should be appended without deleting earlier requirements. When a decision changes, document both the original idea and the new decision.

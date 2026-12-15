@@ -1,5 +1,5 @@
 const express = require("express");
-const { requireRole } = require("../middleware/auth");
+const { requireAuth, requireRole } = require("../middleware/auth");
 const { getIstDateString } = require("../utils/dateIst");
 const {
   computeBalances,
@@ -13,7 +13,8 @@ const {
 
 function createStockRouter({ pool }) {
   const router = express.Router();
-  const canViewStock = requireRole("admin", "godown_manager", "godown");
+  const canViewStock = requireRole("admin", "godown_manager", "godown", "office");
+  const canViewCounts = requireRole("admin", "godown_manager", "godown");
   const canManageStock = requireRole("admin", "godown_manager");
 
   router.get("/balances", canViewStock, async (req, res, next) => {
@@ -61,7 +62,7 @@ function createStockRouter({ pool }) {
     }
   });
 
-  router.get("/counts", canViewStock, async (req, res, next) => {
+  router.get("/counts", canViewCounts, async (req, res, next) => {
     try {
       const data = await listPhysicalCounts(pool, req.query.date);
       return res.json(data);
@@ -86,7 +87,7 @@ function createStockRouter({ pool }) {
     }
   });
 
-  router.get("/discrepancy-breakdown", canViewStock, async (req, res, next) => {
+  router.get("/discrepancy-breakdown", canViewCounts, async (req, res, next) => {
     try {
       const dateStr = req.query.date ? String(req.query.date).trim() : getIstDateString();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
@@ -98,6 +99,18 @@ function createStockRouter({ pool }) {
       return next(err);
     }
   });
+
+  // Confirmed ledger rows are append-only; reject direct edits/deletes for all roles including admin.
+  const rejectDirectEdit = (req, res) =>
+    res.status(403).json({
+      error: "Confirmed stock ledger entries cannot be edited or deleted directly. Submit a correction request instead."
+    });
+  router.put("/ledger/:id", requireAuth, rejectDirectEdit);
+  router.patch("/ledger/:id", requireAuth, rejectDirectEdit);
+  router.delete("/ledger/:id", requireAuth, rejectDirectEdit);
+  router.put("/movements/:id", requireAuth, rejectDirectEdit);
+  router.patch("/movements/:id", requireAuth, rejectDirectEdit);
+  router.delete("/movements/:id", requireAuth, rejectDirectEdit);
 
   return router;
 }

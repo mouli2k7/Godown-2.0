@@ -52,10 +52,11 @@
         var role = shell.context.effectiveRole;
         var isDelivery = role === "delivery";
 
-        var headerActions = isDelivery
-          ? ""
+        var headerActions = isDelivery || role === "office"
+          ? '<a class="btn btn-secondary" href="corrections.html">Correction requests</a>'
           : '<a class="btn btn-primary" href="dispatch.html">New dispatch</a>' +
-            '<a class="btn btn-secondary" href="return.html">Record return</a>';
+            '<a class="btn btn-secondary" href="return.html">Record return</a>' +
+            '<a class="btn btn-secondary" href="corrections.html">Corrections</a>';
 
         root.innerHTML =
           '<div class="page-header">' +
@@ -163,7 +164,7 @@
                 '<td data-label="Delivered" class="num tabular-nums"><strong>' + delivered + "</strong></td>" +
                 '<td data-label="Empties back" class="num tabular-nums">' + empties + "</td>" +
                 '<td data-label="Duration" class="tabular-nums">' + esc(dur) + "</td>" +
-                '<td data-label="Status"><span class="' + b.cls + '">' + esc(b.label) + "</span></td>" +
+                '<td data-label="Status"><span class="' + b.cls + '">' + esc(b.label) + "</span>" + (t.isCorrected ? ' <span class="badge badge-info">Corrected</span>' : "") + "</td>" +
                 "</tr>"
               );
             }).join("");

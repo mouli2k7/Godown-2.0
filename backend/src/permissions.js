@@ -42,6 +42,11 @@ const ROLE_MODULES = {
     {
       title: "Correction requests",
       phase: "Phase 5",
+      href: "corrections.html",
+      actionLabel: "Review queue",
+      secondaryHref: "audit-log.html",
+      secondaryLabel: "Audit history",
+      status: "Ready",
       desc: "Review godown correction requests side by side and approve or reject changes with full audit history."
     },
     {
@@ -58,6 +63,24 @@ const ROLE_MODULES = {
       actionLabel: "Open attendance",
       status: "Ready",
       desc: "View your own attendance history and enter manual attendance when the scanner fails (pending admin approval)."
+    },
+    {
+      title: "Cylinder stock & trips (read-only)",
+      phase: "Phase 5",
+      href: "trips.html",
+      actionLabel: "View trips",
+      secondaryHref: "stock-ledger.html",
+      secondaryLabel: "View ledger",
+      status: "Ready",
+      desc: "Read-only access to confirmed delivery trips and ledger entries so you can spot mistakes and file correction requests."
+    },
+    {
+      title: "Correction requests",
+      phase: "Phase 5",
+      href: "corrections.html",
+      actionLabel: "Open corrections",
+      status: "Ready",
+      desc: "Submit correction requests with a written reason for confirmed trips or stock ledger entries (pending admin approval)."
     }
   ],
   godown: [
@@ -92,6 +115,9 @@ const ROLE_MODULES = {
     {
       title: "Correction requests",
       phase: "Phase 5",
+      href: "corrections.html",
+      actionLabel: "Open corrections",
+      status: "Ready",
       desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
     }
   ],
@@ -127,6 +153,9 @@ const ROLE_MODULES = {
     {
       title: "Correction requests",
       phase: "Phase 5",
+      href: "corrections.html",
+      actionLabel: "Open corrections",
+      status: "Ready",
       desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
     }
   ],
@@ -144,10 +173,18 @@ const ROLE_MODULES = {
       phase: "Phase 4",
       href: "trips.html",
       actionLabel: "View my trips",
-      secondaryHref: "attendance.html",
-      secondaryLabel: "My attendance",
+      secondaryHref: "corrections.html",
+      secondaryLabel: "Report mistake",
       status: "Ready",
-      desc: "View your own dispatch quantities, returned undelivered cylinders, completed deliveries, and trip durations."
+      desc: "View your own dispatch quantities, returned undelivered cylinders, completed deliveries, and report mistakes on your own trips."
+    },
+    {
+      title: "Correction requests",
+      phase: "Phase 5",
+      href: "corrections.html",
+      actionLabel: "My correction requests",
+      status: "Ready",
+      desc: "Report a mistake on one of your own confirmed trips with a reason (pending admin approval)."
     }
   ],
   driver: [

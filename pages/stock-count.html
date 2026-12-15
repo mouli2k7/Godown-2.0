@@ -438,11 +438,29 @@
                     : c.status === "resolved"
                       ? '<span class="badge badge-info">' + ui.ICONS.check + "Resolved</span>"
                       : '<span class="badge badge-error">' + ui.ICONS.warning + "Discrepancy flagged</span>";
+                if (c.correctedAfterClose) {
+                  badge += ' <span class="badge badge-pending">Corrected after close</span>';
+                }
 
                 var diffSummary =
                   "Full " + formatDiff(c.discrepancyFull) +
                   " · Empty " + formatDiff(c.discrepancyEmpty) +
                   " · Damaged " + formatDiff(c.discrepancyDamaged);
+                if (c.correctedAfterClose && c.recomputedDiscrepancyFull !== undefined) {
+                  diffSummary +=
+                    " (Recomputed diff: Full " +
+                    formatDiff(c.recomputedDiscrepancyFull) +
+                    " · Empty " +
+                    formatDiff(c.recomputedDiscrepancyEmpty) +
+                    " · Damaged " +
+                    formatDiff(c.recomputedDiscrepancyDamaged) +
+                    ")";
+                }
+
+                var systemCell = "F: " + Number(c.systemFull) + " · E: " + Number(c.systemEmpty) + " · D: " + Number(c.systemDamaged);
+                if (c.correctedAfterClose && c.recomputedSystemFull !== undefined) {
+                  systemCell += '<div class="type-caption">Recomputed: F ' + Number(c.recomputedSystemFull) + " · E " + Number(c.recomputedSystemEmpty) + " · D " + Number(c.recomputedSystemDamaged) + "</div>";
+                }
 
                 var actionCell = "";
                 if (c.status === "discrepancy_flagged" && isAdmin) {
@@ -457,7 +475,7 @@
                   "<tr>" +
                   "<td><strong>" + esc(c.countCode) + '</strong><div class="type-caption">' + esc(c.countType + " · " + c.countDate) + "</div></td>" +
                   '<td data-label="Counted at" class="tabular-nums">' + esc(ui.formatIstTimestamp(c.countedAt)) + '<div class="type-caption">' + esc(c.countedByName) + "</div></td>" +
-                  '<td data-label="System" class="tabular-nums">F: ' + Number(c.systemFull) + " · E: " + Number(c.systemEmpty) + " · D: " + Number(c.systemDamaged) + "</td>" +
+                  '<td data-label="System" class="tabular-nums">' + systemCell + "</td>" +
                   '<td data-label="Physical" class="tabular-nums"><strong>F: ' + Number(c.physicalFull) + " · E: " + Number(c.physicalEmpty) + " · D: " + Number(c.physicalDamaged) + "</strong></td>" +
                   '<td data-label="Difference"' + (c.status === "discrepancy_flagged" ? ' style="color:var(--red-700);font-weight:600;"' : "") + ">" + esc(diffSummary) + (c.notes ? '<div class="type-caption">' + esc(c.notes) + "</div>" : "") + "</td>" +
                   '<td data-label="Status">' + badge + "</td>" +

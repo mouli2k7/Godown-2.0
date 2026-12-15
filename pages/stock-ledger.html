@@ -221,7 +221,8 @@
           "</div>" +
           '<div class="page-actions">' +
           '<a class="btn btn-secondary" href="stock.html">Stock balances</a>' +
-          '<a class="btn btn-secondary" href="stock-count.html">Physical count</a>' +
+          (role !== "office" ? '<a class="btn btn-secondary" href="stock-count.html">Physical count</a>' : "") +
+          '<a class="btn btn-secondary" href="corrections.html?targetType=stock_ledger">Request correction</a>' +
           "</div>" +
           "</div>" +
           viewNotice +
@@ -413,13 +414,20 @@
                   ? esc(entry.relatedEmployeeName) + ' <span class="type-caption">(' + esc(entry.relatedEmployeeCode || "") + ")</span>"
                   : '<span class="muted">—</span>';
                 var statusBadge =
-                  entry.confirmationStatus === "confirmed"
-                    ? '<span class="badge badge-confirmed">' + ui.ICONS.check + "Confirmed</span>"
-                    : '<span class="badge badge-pending">' + esc(entry.confirmationStatus) + "</span>";
+                  entry.entryKind === "reversal"
+                    ? '<span class="badge badge-error">Reversal</span>'
+                    : entry.entryKind === "replacement"
+                      ? '<span class="badge badge-info">' + ui.ICONS.check + "Replacement</span>"
+                      : entry.confirmationStatus === "confirmed"
+                        ? '<span class="badge badge-confirmed">' + ui.ICONS.check + "Confirmed</span>"
+                        : '<span class="badge badge-pending">' + esc(entry.confirmationStatus) + "</span>";
+                var corrAction = !entry.entryKind || entry.entryKind === "normal"
+                  ? '<div><a class="type-caption" href="corrections.html?targetType=stock_ledger&targetId=' + encodeURIComponent(entry.id) + '">Request correction</a></div>'
+                  : "";
 
                 return (
                   "<tr>" +
-                  "<td><strong>" + esc(entry.transactionId) + "</strong></td>" +
+                  "<td><strong>" + esc(entry.transactionId) + "</strong>" + corrAction + "</td>" +
                   '<td data-label="Date and time" class="tabular-nums">' + esc(ui.formatIstTimestamp(entry.occurredAt)) + "</td>" +
                   '<td data-label="Movement">' + esc(entry.movementLabel) + (entry.notes ? '<div class="type-caption">' + esc(entry.notes) + "</div>" : "") + "</td>" +
                   '<td data-label="Category change">' + fromHtml + " &rarr; " + toHtml + "</td>" +

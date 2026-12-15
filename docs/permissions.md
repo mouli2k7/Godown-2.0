@@ -32,8 +32,8 @@
 | View other agents' histories | Yes | No *(was TBD)* | No | Not applicable | Relevant operational records | Relevant operational records *(Proposed)* |
 | View cylinder movements | Yes | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | Yes | Yes *(Proposed)* |
 | Record physical counts & classify damaged/missing | Yes | No | No | No | No | **Proposed: Yes** |
-| Edit confirmed records | Authorized admin action | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | No | No *(Proposed)* |
-| Submit correction request | Yes | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | Yes | Yes *(Proposed)* |
+| Edit confirmed records | **Locked for all roles** (via Correction Request only) | No *(was TBD)* | No *(was TBD)* | No *(was TBD)* | No | No *(Proposed)* |
+| Submit correction request | Yes *(same mechanism)* | **Default: Yes** *(was TBD)* | **Default: Own trips only** *(was TBD)* | No *(was TBD)* | Yes | Yes *(Proposed)* |
 | Approve / reject corrections | Yes | No | No | No | No | No *(Proposed)* |
 | View complete dealership reports | Yes | No *(was No, unless authorized)* | No | No | No *(was No, unless authorized)* | No *(Proposed)* |
 
@@ -46,6 +46,8 @@
 - **Dispatch/return failed fingerprint scan (Phase 4):** *Original: TBD.* **Default enforced:** Failed scans show `"Not confirmed. Nothing was saved."` and leave stock unchanged; `admin` may confirm manually with a written reason (logged to `audit_log`).
 - **One active trip per agent (Phase 4):** *Original multiple-trip rules: TBD.* **Owner decision:** An agent returns from a trip before starting the next one (one `pending` or `open` trip per delivery agent at a time; many trips a day, one after another; full cylinders returned undelivered go back into godown full stock and can be dispatched again to any agent).
 - **Assigned customer orders (Phase 4):** **TBD** (not built yet).
+- **Correction requests & read-only office/delivery visibility (Phase 5):** *Original: TBD.* **Default enforced (pending owner confirmation):** `admin`, `godown_manager`, `godown`, `office`, and `delivery` can submit correction requests (`delivery` for their own trips only; `office` gets read-only access to trips and ledger entries to select records); only `admin` can approve or reject. No role (including `admin`) can directly edit or delete confirmed records.
+- **Attendance corrections (Phase 5):** **TBD** (attendance keeps its own Phase 2 manual-entry and approval flow).
 - **Daily dashboard limited view (Phase 6):** Admin only initially; whether Godown staff or Godown manager receive a limited view later is **TBD**.
 
 ---
@@ -88,4 +90,18 @@
 | `GET /api/trips`, `GET /api/trips/:id` | All trips | All trips | All trips | `403` | Own trips only (`403` others) | `403` | `401` |
 | `GET /api/trips/agents`, `POST /api/trips/dispatch-pending`, `POST /api/trips/:id/confirm-dispatch`, `POST /api/trips/:id/confirm-return` | Yes | Yes | Yes | `403` | `403` | `403` | `401` |
 | `POST /api/trips/:id/cancel` (pending dispatch only) | Yes | Creator only | Creator only | `403` | `403` | `403` | `401` |
+
+---
+
+## 7. Phase 5 Server & Page Access Enforcement (Corrections & Audit Timeline, Proposed Defaults)
+
+| Route / Endpoint | Admin | Godown Manager *(Proposed)* | Godown Staff | Office Staff | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|---|
+| `GET /pages/stock.html`, `GET /pages/stock-ledger.html`, `GET /api/stock/balances`, `GET /api/stock/ledger` | Yes | Yes | Yes *(view-only)* | Yes *(view-only)* | `403` | `403` | `401` |
+| `GET /pages/trips.html`, `GET /pages/trip-detail.html`, `GET /api/trips`, `GET /api/trips/:id` | All trips | All trips | All trips | Yes *(view-only)* | Own trips only (`403` others) | `403` | `401` |
+| `GET /pages/corrections.html`, `GET /api/corrections`, `GET /api/corrections/targets` | All requests & targets | Own requests & all targets | Own requests & all targets | Own requests & all targets | Own requests & own trips only (`403` ledger / others) | `403` | `401` |
+| `POST /api/corrections` (submit correction request with reason) | Yes *(may choose immediate approve)* | Yes | Yes | Yes | Own trips only (`403` others / ledger) | `403` | `401` |
+| `POST /api/corrections/:id/approve`, `POST /api/corrections/:id/reject` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `PUT` / `PATCH` / `DELETE` on `/api/trips/:id`, `/api/stock/ledger/:id`, `/api/stock/movements/:id` | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `401` |
+| `GET /pages/audit-log.html`, `GET /api/audit-log` (date, person, type, entity filters) | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
 | Manual dispatch/return confirmation without fingerprint (`manualConfirm=true`) | Yes *(with reason)* | `403` | `403` | `403` | `403` | `403` | `401` |
