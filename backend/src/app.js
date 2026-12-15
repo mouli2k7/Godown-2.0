@@ -12,6 +12,7 @@ const { createEmployeesRouter } = require("./routes/employees");
 const { createAttendanceRouter } = require("./routes/attendance");
 const { createScannerRouter } = require("./routes/scanner");
 const { createStockRouter } = require("./routes/stock");
+const { createTripsRouter } = require("./routes/trips");
 const { createScannerAdapter } = require("./services/scannerAdapter");
 
 function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
@@ -44,6 +45,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   app.use("/api/employees", createEmployeesRouter({ pool, config, scannerAdapter }));
   app.use("/api/attendance", createAttendanceRouter({ pool, scannerAdapter }));
   app.use("/api/stock", createStockRouter({ pool }));
+  app.use("/api/trips", createTripsRouter({ pool, scannerAdapter }));
   app.use("/api/audit-log", createAuditRouter({ pool }));
   app.use("/api/dashboard", createDashboardRouter({ pool }));
 
@@ -123,6 +125,22 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   app.get("/pages/stock-count.html", requireRole("admin", "godown_manager", "godown"), (req, res) => {
     res.sendFile(path.join(projectRoot, "pages", "stock-count.html"));
+  });
+
+  app.get("/pages/dispatch.html", requireRole("admin", "godown_manager", "godown"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "dispatch.html"));
+  });
+
+  app.get("/pages/return.html", requireRole("admin", "godown_manager", "godown"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "return.html"));
+  });
+
+  app.get("/pages/trips.html", requireRole("admin", "godown_manager", "godown", "delivery"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "trips.html"));
+  });
+
+  app.get("/pages/trip-detail.html", requireRole("admin", "godown_manager", "godown", "delivery"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "trip-detail.html"));
   });
 
   app.get("/pages/audit-log.html", requireRole("admin"), (req, res) => {

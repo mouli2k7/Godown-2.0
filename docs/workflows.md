@@ -48,9 +48,10 @@ flowchart LR
 ## 3. Godown Dispatch and Return Workflow (Phase 4)
 
 - **Current manual dispatch/return recording:** **TBD**.
-- **Who may create entries:** Godown staff / Admin *(exact matrix TBD)*.
-- **Multiple trips per agent per day:** Supported conceptually; detailed rules **TBD**.
-- **Failed fingerprint scan during dispatch/return:** **TBD** *(must display "Not confirmed" and save nothing; fallback rule for dispatch/return TBD)*.
+- **Who may create entries:** *Original: TBD.* **Phase 4 default (pending owner confirmation):** `admin`, `godown_manager`, and `godown` staff (delivery agent fingerprint still required on every confirmation).
+- **Multiple trips per agent per day:** *Original: TBD.* **Phase 4 default (pending owner confirmation):** One active (`pending` or `open`) trip per delivery agent at a time; multiple completed trips per day are allowed one after another.
+- **Failed fingerprint scan during dispatch/return:** Displays `"Not confirmed. Nothing was saved."` and leaves stock unchanged. **Phase 4 default (pending owner confirmation):** `admin` may confirm manually with a written reason (logged to `audit_log`).
+- **Customer orders / order assignment:** **TBD** (not implemented in Phase 4).
 
 ### 3A. Dispatch Flow
 

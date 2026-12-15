@@ -12,6 +12,7 @@
     attendance: "hpg_attendance",
     stockLedger: "hpg_stock_ledger",
     physicalCounts: "hpg_physical_counts",
+    trips: "hpg_trips",
     session: "hpg_session",
     roleOverride: "hpg_role_override"
   };
@@ -61,13 +62,14 @@
   }
 
   function ensureSeeded() {
-    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], dealership: {} };
+    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], dealership: {} };
     if (readStorage(KEYS.employees) === undefined) writeStorage(KEYS.employees, seed.employees || []);
     if (readStorage(KEYS.auditLog) === undefined) writeStorage(KEYS.auditLog, seed.auditLog || []);
     if (readStorage(KEYS.fingers) === undefined) writeStorage(KEYS.fingers, seed.fingers || {});
     if (readStorage(KEYS.attendance) === undefined) writeStorage(KEYS.attendance, seed.attendance || []);
     if (readStorage(KEYS.stockLedger) === undefined) writeStorage(KEYS.stockLedger, seed.stockLedger || []);
     if (readStorage(KEYS.physicalCounts) === undefined) writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
+    if (readStorage(KEYS.trips) === undefined) writeStorage(KEYS.trips, seed.trips || []);
   }
 
   function computeProtoStockBalances(entries) {
@@ -1203,6 +1205,254 @@
       return Promise.resolve({ ok: true, data: computeProtoAgentBreakdown(entries, dateStr) });
     },
 
+    getTripAgents: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/trips/agents", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load delivery agents." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var emps = readStorage(KEYS.employees) || [];
+      var fingers = readStorage(KEYS.fingers) || {};
+      var trips = readStorage(KEYS.trips) || [];
+      var agents = emps
+        .filter(function (e) { return e.active && e.role === "delivery"; })
+        .map(function (e) {
+          var activeTrip = null;
+          for (var i = 0; i < trips.length; i++) {
+            if ((trips[i].deliveryAgentCode === e.id || trips[i].deliveryAgentId === e.id) && (trips[i].status === "pending" || trips[i].status === "open")) {
+              activeTrip = { id: trips[i].id, tripCode: trips[i].tripCode, status: trips[i].status, fullDispatched: trips[i].fullDispatched };
+              break;
+            }
+          }
+          var fList = fingers[e.id] || [];
+          return { id: e.id, employeeCode: e.id, name: e.name, enrolledFingers: fList, hasEnrolledFingers: fList.length > 0, activeTrip: activeTrip };
+        });
+      return Promise.resolve({ ok: true, data: { agents: agents } });
+    },
+
+    getTrips: function (filters) {
+      if (isServerMode()) {
+        var params = new URLSearchParams();
+        Object.keys(filters || {}).forEach(function (k) {
+          if (filters[k]) params.set(k, filters[k]);
+        });
+        var qs = params.toString();
+        return apiFetch("/api/trips" + (qs ? "?" + qs : ""), { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load trips." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var trips = clone(readStorage(KEYS.trips) || []);
+      var f = filters || {};
+      var today = getIstDateString();
+      var filtered = trips.filter(function (t) {
+        if (f.status && f.status !== "all" && t.status !== f.status) return false;
+        if (f.agentId && f.agentId !== "all" && t.deliveryAgentCode !== f.agentId && String(t.deliveryAgentId) !== String(f.agentId)) return false;
+        if (f.dateFrom && t.dispatchDateIst < f.dateFrom) return false;
+        if (f.dateTo && t.dispatchDateIst > f.dateTo) return false;
+        return true;
+      });
+      var summary = {
+        openCount: trips.filter(function (t) { return t.status === "open"; }).length,
+        pendingCount: trips.filter(function (t) { return t.status === "pending"; }).length,
+        returnedTodayCount: trips.filter(function (t) { return (t.status === "returned" || t.status === "returned_with_exception") && getIstDateString(t.returnAt || t.createdAt) === today; }).length,
+        deliveredTodayCount: trips.reduce(function (acc, t) {
+          if ((t.status === "returned" || t.status === "returned_with_exception") && getIstDateString(t.returnAt || t.createdAt) === today && typeof t.deliveredCount === "number") return acc + t.deliveredCount;
+          return acc;
+        }, 0),
+        exceptionsCount: trips.filter(function (t) { return t.status === "returned_with_exception"; }).length
+      };
+      var agents = (readStorage(KEYS.employees) || []).filter(function (e) { return e.role === "delivery"; }).map(function (e) {
+        return { id: e.id, employeeCode: e.id, name: e.name, active: e.active };
+      });
+      return Promise.resolve({ ok: true, data: { trips: filtered, summary: summary, agents: agents } });
+    },
+
+    getTripDetail: function (idParam) {
+      if (isServerMode()) {
+        return apiFetch("/api/trips/" + encodeURIComponent(idParam), { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load trip." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var trips = readStorage(KEYS.trips) || [];
+      var target = null;
+      for (var i = 0; i < trips.length; i++) {
+        if (String(trips[i].id) === String(idParam) || String(trips[i].tripCode).toLowerCase() === String(idParam).toLowerCase()) {
+          target = clone(trips[i]);
+          break;
+        }
+      }
+      if (!target) return Promise.resolve({ ok: false, status: 404, error: "Trip was not found." });
+      var ledger = (readStorage(KEYS.stockLedger) || []).filter(function (l) {
+        return l.relatedTripId === target.tripCode;
+      });
+      return Promise.resolve({ ok: true, data: { trip: target, ledgerEntries: ledger } });
+    },
+
+    createPendingDispatch: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/trips/dispatch-pending", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not prepare dispatch." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var trips = readStorage(KEYS.trips) || [];
+      var emps = readStorage(KEYS.employees) || [];
+      var agent = null;
+      for (var i = 0; i < emps.length; i++) {
+        if (emps[i].id === payload.deliveryAgentId) { agent = emps[i]; break; }
+      }
+      if (!agent) return Promise.resolve({ ok: false, error: "Select a valid delivery agent." });
+      for (var j = 0; j < trips.length; j++) {
+        if (trips[j].deliveryAgentCode === agent.id && (trips[j].status === "pending" || trips[j].status === "open")) {
+          return Promise.resolve({ ok: false, error: agent.name + " already has an active trip (" + trips[j].tripCode + ")." });
+        }
+      }
+      var nextId = trips.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var trip = {
+        id: nextId,
+        tripCode: "T-" + String(nextId).padStart(4, "0"),
+        deliveryAgentId: agent.id,
+        deliveryAgentCode: agent.id,
+        deliveryAgentName: agent.name,
+        dispatchAt: null,
+        dispatchDateIst: getIstDateString(),
+        fullDispatched: Number(payload.fullDispatched),
+        dispatchRecordedById: actor ? actor.id : "EMP-008",
+        dispatchRecordedByName: actor ? actor.name : "Godown",
+        dispatchConfirmationStatus: "pending",
+        status: "pending",
+        createdAt: new Date().toISOString()
+      };
+      trips.unshift(trip);
+      writeStorage(KEYS.trips, trips);
+      return Promise.resolve({ ok: true, data: { trip: trip, duplicate: false } });
+    },
+
+    confirmDispatch: function (tripId, payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/trips/" + encodeURIComponent(tripId) + "/confirm-dispatch", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Not confirmed. Nothing was saved." };
+          return { ok: true, data: res.data };
+        });
+      }
+      if (!payload.manualConfirm && (!window.HPG_SCANNER || window.HPG_SCANNER.getMode() !== "simulator")) {
+        return Promise.resolve({ ok: false, error: "Not confirmed. Fingerprint scanner not available. Nothing was saved." });
+      }
+      ensureSeeded();
+      var trips = readStorage(KEYS.trips) || [];
+      var trip = null;
+      for (var i = 0; i < trips.length; i++) {
+        if (String(trips[i].id) === String(tripId) || trips[i].tripCode === tripId) { trip = trips[i]; break; }
+      }
+      if (!trip) return Promise.resolve({ ok: false, error: "Trip not found." });
+      if (!payload.manualConfirm && payload.scannedEmployeeId !== trip.deliveryAgentCode) {
+        return Promise.resolve({ ok: false, error: "Not confirmed. Fingerprint does not match this agent. Nothing was saved." });
+      }
+      var self = this;
+      return self.createStockMovement({
+        movementType: "dispatch_out",
+        fromCategory: "full",
+        toCategory: "with_agents",
+        quantity: trip.fullDispatched,
+        relatedEmployeeId: trip.deliveryAgentCode,
+        notes: "Trip " + trip.tripCode + " dispatch",
+        idempotencyKey: payload.idempotencyKey ? payload.idempotencyKey + ":dispatch" : null
+      }, actor).then(function (movRes) {
+        if (!movRes.ok) return { ok: false, error: movRes.error };
+        trip.status = "open";
+        trip.dispatchConfirmationStatus = "confirmed";
+        trip.dispatchAt = new Date().toISOString();
+        trip.dispatchConfirmedAt = trip.dispatchAt;
+        trip.dispatchConfirmedByName = payload.manualConfirm ? (actor ? actor.name : "Admin") : trip.deliveryAgentName;
+        trip.dispatchVerificationMethod = payload.manualConfirm ? "admin_manual" : "simulated_fingerprint";
+        writeStorage(KEYS.trips, trips);
+        return { ok: true, data: { trip: trip, balances: movRes.data.balances, duplicate: false } };
+      });
+    },
+
+    cancelPendingDispatch: function (tripId) {
+      if (isServerMode()) {
+        return apiFetch("/api/trips/" + encodeURIComponent(tripId) + "/cancel", {
+          method: "POST",
+          body: JSON.stringify({})
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not cancel pending dispatch." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var trips = readStorage(KEYS.trips) || [];
+      for (var i = 0; i < trips.length; i++) {
+        if (String(trips[i].id) === String(tripId) || trips[i].tripCode === tripId) {
+          trips[i].status = "cancelled";
+          trips[i].dispatchConfirmationStatus = "cancelled";
+          writeStorage(KEYS.trips, trips);
+          return Promise.resolve({ ok: true, data: { trip: trips[i] } });
+        }
+      }
+      return Promise.resolve({ ok: false, error: "Trip not found." });
+    },
+
+    confirmReturn: function (tripId, payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/trips/" + encodeURIComponent(tripId) + "/confirm-return", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Not confirmed. Nothing was saved." };
+          return { ok: true, data: res.data };
+        });
+      }
+      if (!payload.manualConfirm && (!window.HPG_SCANNER || window.HPG_SCANNER.getMode() !== "simulator")) {
+        return Promise.resolve({ ok: false, error: "Not confirmed. Fingerprint scanner not available. Nothing was saved." });
+      }
+      ensureSeeded();
+      var trips = readStorage(KEYS.trips) || [];
+      var trip = null;
+      for (var i = 0; i < trips.length; i++) {
+        if (String(trips[i].id) === String(tripId) || trips[i].tripCode === tripId) { trip = trips[i]; break; }
+      }
+      if (!trip) return Promise.resolve({ ok: false, error: "Trip not found." });
+      var fullBack = Number(payload.fullReturnedUndelivered || 0);
+      var emptyBack = Number(payload.emptyReturned || 0);
+      if (fullBack > trip.fullDispatched) {
+        return Promise.resolve({ ok: false, error: "Full returned undelivered cannot exceed dispatched quantity." });
+      }
+      var delivered = trip.fullDispatched - fullBack;
+      var isExc = emptyBack !== delivered;
+      if (isExc && (!payload.returnExceptionNote || payload.returnExceptionNote.trim().length < 3)) {
+        return Promise.resolve({ ok: false, error: "Enter a short exception note." });
+      }
+      if (!payload.manualConfirm && payload.scannedEmployeeId !== trip.deliveryAgentCode) {
+        return Promise.resolve({ ok: false, error: "Not confirmed. Fingerprint does not match this agent. Nothing was saved." });
+      }
+      trip.status = isExc ? "returned_with_exception" : "returned";
+      trip.returnAt = new Date().toISOString();
+      trip.fullReturnedUndelivered = fullBack;
+      trip.emptyReturned = emptyBack;
+      trip.deliveredCount = delivered;
+      trip.tripDurationMinutes = Math.max(0, Math.round((new Date(trip.returnAt).getTime() - new Date(trip.dispatchAt).getTime()) / 60000));
+      trip.returnExceptionNote = payload.returnExceptionNote || "";
+      trip.returnConfirmationStatus = "confirmed";
+      trip.returnConfirmedAt = trip.returnAt;
+      trip.returnConfirmedByName = payload.manualConfirm ? (actor ? actor.name : "Admin") : trip.deliveryAgentName;
+      writeStorage(KEYS.trips, trips);
+      return Promise.resolve({ ok: true, data: { trip: trip, duplicate: false } });
+    },
+
     getSession: function () {
       var session = readStorage(KEYS.session);
       return session === undefined ? null : clone(session);
@@ -1226,13 +1476,14 @@
 
     resetSampleData: function () {
       if (isServerMode()) return Promise.resolve(false);
-      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [] };
+      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [] };
       writeStorage(KEYS.employees, seed.employees || []);
       writeStorage(KEYS.auditLog, seed.auditLog || []);
       writeStorage(KEYS.fingers, seed.fingers || {});
       writeStorage(KEYS.attendance, seed.attendance || []);
       writeStorage(KEYS.stockLedger, seed.stockLedger || []);
       writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
+      writeStorage(KEYS.trips, seed.trips || []);
       removeStorage(KEYS.roleOverride);
       writeStorage(KEYS.session, { employeeId: "EMP-001", signedOut: false });
       return Promise.resolve(true);

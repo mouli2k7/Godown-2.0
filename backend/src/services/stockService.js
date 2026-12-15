@@ -873,13 +873,83 @@ async function recordPhysicalCount(pool, payload, actor) {
   }
 }
 
+async function insertConfirmedLedgerEntryInTx(
+  client,
+  {
+    movementType,
+    fromCategory = null,
+    toCategory = null,
+    quantity,
+    occurredAt = new Date(),
+    relatedEmployeeId = null,
+    relatedTripId = null,
+    recordedBy,
+    auditRef = "",
+    countId = null,
+    notes = "",
+    idempotencyKey = null
+  }
+) {
+  const qty = parsePositiveInt(quantity);
+  if (qty === null) {
+    throw new Error("Quantity must be a whole number greater than 0.");
+  }
+
+  const balances = await computeBalances(client);
+  if (fromCategory && balances[fromCategory] - qty < 0) {
+    const err = new Error(
+      `Rejected: ${CATEGORY_LABELS[fromCategory] || fromCategory} has only ${balances[fromCategory]} cylinder(s), so removing ${qty} would make the balance negative.`
+    );
+    err.httpStatus = 400;
+    throw err;
+  }
+
+  const cylinderStatus = deriveCylinderStatus(fromCategory, toCategory);
+  const occurredIso = occurredAt instanceof Date ? occurredAt.toISOString() : new Date(occurredAt).toISOString();
+
+  const insertRes = await client.query(
+    `INSERT INTO stock_ledger_entries (
+       transaction_id, movement_type, cylinder_status, from_category, to_category,
+       quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+       recorded_by, audit_ref, count_id, notes, idempotency_key
+     )
+     VALUES ('', $1, $2, $3, $4, $5, $6, $7, $8, 'confirmed', $9, $10, $11, $12, $13)
+     RETURNING id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+               quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+               recorded_by, audit_ref, count_id, notes, created_at`,
+    [
+      movementType,
+      cylinderStatus,
+      fromCategory,
+      toCategory,
+      qty,
+      occurredIso,
+      relatedEmployeeId ? Number(relatedEmployeeId) : null,
+      relatedTripId || null,
+      Number(recordedBy),
+      auditRef || "",
+      countId || null,
+      notes || "",
+      idempotencyKey || null
+    ]
+  );
+
+  return insertRes.rows[0];
+}
+
 module.exports = {
   CATEGORIES,
   CATEGORY_LABELS,
   MOVEMENT_RULES,
+  parsePositiveInt,
+  parseNonNegativeInt,
+  acquireAdvisoryLock,
+  loadUserMap,
+  formatLedgerRow,
   computeBalances,
   computeTodaySummary,
   computeAgentBreakdown,
+  insertConfirmedLedgerEntryInTx,
   listLedgerEntries,
   recordLedgerMovement,
   listPhysicalCounts,

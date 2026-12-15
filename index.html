@@ -94,7 +94,7 @@
         </svg>
         <span>Prototype. Data is sample data saved in this browser, and fingerprint scans are simulated.</span>
       </div>
-      <span class="type-caption">Current stage: Phase 3</span>
+      <span class="type-caption">Current stage: Phase 4</span>
     </div>
   </div>
 
@@ -287,15 +287,32 @@
         <article class="phase-block" aria-labelledby="phase-4-title">
           <div class="phase-header">
             <h3 id="phase-4-title">Phase 4: Delivery trips and fingerprint confirmation</h3>
-            <span class="badge badge-pending">
+            <span class="badge badge-confirmed">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 16 14"></polyline>
+                <polyline points="20 6 9 17 4 12"></polyline>
               </svg>
-              Not started
+              Built for review
             </span>
           </div>
-          <p class="phase-meta">Planned pages: Godown dispatch, godown return, trips list, and trip detail.</p>
+          <p class="phase-meta">Fingerprint-confirmed dispatches and returns (simulator / admin manual fallback; real hardware pending), trip durations, exception flagging, and atomic stock ledger updates.</p>
+          <ul class="page-links">
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/dispatch.html">Godown dispatch</a>
+              <span class="page-link-desc">Phone-first dispatch entry, review screen, and delivery agent fingerprint confirmation.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/return.html">Godown return</a>
+              <span class="page-link-desc">Record empties returned and undelivered full cylinders, flag exceptions, and confirm with fingerprint.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/trips.html">Delivery trips</a>
+              <span class="page-link-desc">Filterable trips ledger with status, agent, and date filters (delivery staff see own trips only).</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/trip-detail.html?id=T-0001">Trip detail</a>
+              <span class="page-link-desc">Individual trip breakdown, duration, verification method, and linked ledger entries.</span>
+            </li>
+          </ul>
         </article>
 
         <article class="phase-block" aria-labelledby="phase-5-title">

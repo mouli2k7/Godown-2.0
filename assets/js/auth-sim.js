@@ -54,6 +54,10 @@
     stock: ["admin", "godown_manager", "godown"],
     "stock-ledger": ["admin", "godown_manager", "godown"],
     "stock-count": ["admin", "godown_manager", "godown"],
+    dispatch: ["admin", "godown_manager", "godown"],
+    "return": ["admin", "godown_manager", "godown"],
+    trips: ["admin", "godown_manager", "godown", "delivery"],
+    "trip-detail": ["admin", "godown_manager", "godown", "delivery"],
     "audit-log": ["admin"]
   };
 
@@ -93,6 +97,24 @@
       label: "Physical count",
       href: "stock-count.html",
       roles: ["admin", "godown_manager", "godown"]
+    },
+    {
+      pageKey: "dispatch",
+      label: "Dispatch",
+      href: "dispatch.html",
+      roles: ["admin", "godown_manager", "godown"]
+    },
+    {
+      pageKey: "return",
+      label: "Return",
+      href: "return.html",
+      roles: ["admin", "godown_manager", "godown"]
+    },
+    {
+      pageKey: "trips",
+      label: "Trips",
+      href: "trips.html",
+      roles: ["admin", "godown_manager", "godown", "delivery"]
     },
     {
       pageKey: "staff",

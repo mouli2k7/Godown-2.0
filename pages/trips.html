@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Delivery trips — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var STATUS_BADGES = {
+        pending: { cls: "badge badge-pending", label: "Pending" },
+        open: { cls: "badge badge-info", label: "Open" },
+        returned: { cls: "badge badge-confirmed", label: "Returned" },
+        returned_with_exception: { cls: "badge badge-error", label: "Returned with exception" },
+        cancelled: { cls: "badge badge-pending", label: "Cancelled" }
+      };
+
+      window.HPG_UI.initShell({
+        pageKey: "trips",
+        pageTitle: "Delivery trips"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var isDelivery = role === "delivery";
+
+        var headerActions = isDelivery
+          ? ""
+          : '<a class="btn btn-primary" href="dispatch.html">New dispatch</a>' +
+            '<a class="btn btn-secondary" href="return.html">Record return</a>';
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>" + (isDelivery ? "My delivery trips" : "Delivery trips") + "</h1>" +
+          '<p class="page-subtitle">' + (isDelivery ? "Your own dispatch quantities, returned undelivered cylinders, delivered counts, and trip durations." : "All delivery dispatches and returns confirmed by agent fingerprint.") + "</p>" +
+          "</div>" +
+          (headerActions ? '<div class="page-actions">' + headerActions + "</div>" : "") +
+          "</div>" +
+          '<section class="section" id="trips-tally-wrap"></section>' +
+          '<section class="section">' +
+          '<div class="filter-bar">' +
+          '<div class="field">' +
+          '<label class="field-label" for="trip-search">Search</label>' +
+          '<input id="trip-search" class="field-control" type="search" placeholder="Trip ID, agent, or note">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="trip-status">Status</label>' +
+          '<select id="trip-status" class="field-control">' +
+          '<option value="all">All statuses</option>' +
+          '<option value="open">Open</option>' +
+          '<option value="pending">Pending</option>' +
+          '<option value="returned">Returned</option>' +
+          '<option value="returned_with_exception">Returned with exception</option>' +
+          '<option value="cancelled">Cancelled</option>' +
+          "</select>" +
+          "</div>" +
+          (!isDelivery
+            ? '<div class="field"><label class="field-label" for="trip-agent">Delivery agent</label><select id="trip-agent" class="field-control"><option value="all">All agents</option></select></div>'
+            : "") +
+          '<div class="field"><label class="field-label" for="trip-from">From date (IST)</label><input id="trip-from" class="field-control" type="date"></div>' +
+          '<div class="field"><label class="field-label" for="trip-to">To date (IST)</label><input id="trip-to" class="field-control" type="date"></div>' +
+          "</div>" +
+          '<div id="trips-table-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var tallyWrap = document.getElementById("trips-tally-wrap");
+        var tableWrap = document.getElementById("trips-table-wrap");
+        var searchEl = document.getElementById("trip-search");
+        var statusEl = document.getElementById("trip-status");
+        var agentEl = document.getElementById("trip-agent");
+        var fromEl = document.getElementById("trip-from");
+        var toEl = document.getElementById("trip-to");
+
+        function loadTrips() {
+          window.HPG_API.getTrips({
+            search: searchEl.value.trim(),
+            status: statusEl.value,
+            agentId: agentEl ? agentEl.value : undefined,
+            dateFrom: fromEl.value,
+            dateTo: toEl.value
+          }).then(function (res) {
+            if (!res.ok) {
+              tableWrap.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning + "<span>" + esc(res.error || "Could not load trips.") + "</span></div></div>";
+              return;
+            }
+
+            var s = res.data.summary || {};
+            tallyWrap.innerHTML =
+              '<div class="tally">' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(s.openCount || 0) + '</div><div class="tally-label">Open trips</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(s.pendingCount || 0) + '</div><div class="tally-label">Pending dispatches</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(s.deliveredTodayCount || 0) + '</div><div class="tally-label">Delivered today</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums' + ((s.exceptionsCount || 0) > 0 ? " tally-figure-alert" : "") + '">' +
+              ((s.exceptionsCount || 0) > 0 ? ui.ICONS.warning : "") + Number(s.exceptionsCount || 0) +
+              '</div><div class="tally-label">Returned with exception</div></div>' +
+              "</div>";
+
+            if (agentEl && res.data.agents) {
+              var prev = agentEl.value;
+              agentEl.innerHTML =
+                '<option value="all">All agents</option>' +
+                res.data.agents.map(function (a) {
+                  return '<option value="' + esc(a.employeeCode) + '">' + esc(a.name + " (" + a.employeeCode + ")") + "</option>";
+                }).join("");
+              if (prev) agentEl.value = prev;
+            }
+
+            var trips = res.data.trips || [];
+            if (trips.length === 0) {
+              tableWrap.innerHTML =
+                '<div class="empty-state">' +
+                "<p>No delivery trips match the current filters.</p>" +
+                (!isDelivery ? '<a class="btn btn-primary" href="dispatch.html">Start a dispatch</a>' : "") +
+                "</div>";
+              return;
+            }
+
+            var rowsHtml = trips.map(function (t) {
+              var b = STATUS_BADGES[t.status] || { cls: "badge badge-info", label: t.status };
+              var backFull = t.fullReturnedUndelivered !== null && t.fullReturnedUndelivered !== undefined ? Number(t.fullReturnedUndelivered) : "—";
+              var delivered = t.deliveredCount !== null && t.deliveredCount !== undefined ? Number(t.deliveredCount) : "—";
+              var empties = t.emptyReturned !== null && t.emptyReturned !== undefined ? Number(t.emptyReturned) : "—";
+              var dur = t.tripDurationMinutes !== null && t.tripDurationMinutes !== undefined ? ui.formatDuration(t.tripDurationMinutes) : "—";
+
+              return (
+                "<tr>" +
+                '<td><a href="trip-detail.html?id=' + encodeURIComponent(t.tripCode) + '"><strong>' + esc(t.tripCode) + "</strong></a></td>" +
+                '<td data-label="Delivery agent">' + esc(t.deliveryAgentName) + '<div class="type-caption">' + esc(t.deliveryAgentCode) + "</div></td>" +
+                '<td data-label="Dispatched at" class="tabular-nums">' + esc(t.dispatchAt ? ui.formatIstTimestamp(t.dispatchAt) : "Pending") + "</td>" +
+                '<td data-label="Out" class="num tabular-nums"><strong>' + Number(t.fullDispatched) + "</strong></td>" +
+                '<td data-label="Full back" class="num tabular-nums">' + backFull + "</td>" +
+                '<td data-label="Delivered" class="num tabular-nums"><strong>' + delivered + "</strong></td>" +
+                '<td data-label="Empties back" class="num tabular-nums">' + empties + "</td>" +
+                '<td data-label="Duration" class="tabular-nums">' + esc(dur) + "</td>" +
+                '<td data-label="Status"><span class="' + b.cls + '">' + esc(b.label) + "</span></td>" +
+                "</tr>"
+              );
+            }).join("");
+
+            tableWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              '<caption class="ledger-caption">Delivery trips (' + trips.length + ")</caption>" +
+              "<thead><tr>" +
+              '<th scope="col">Trip</th>' +
+              '<th scope="col">Agent</th>' +
+              '<th scope="col">Dispatched</th>' +
+              '<th scope="col" class="num">Out</th>' +
+              '<th scope="col" class="num">Full back</th>' +
+              '<th scope="col" class="num">Delivered</th>' +
+              '<th scope="col" class="num">Empties</th>' +
+              '<th scope="col">Duration</th>' +
+              '<th scope="col">Status</th>' +
+              "</tr></thead>" +
+              "<tbody>" + rowsHtml + "</tbody>" +
+              "</table>";
+          });
+        }
+
+        [searchEl, statusEl, agentEl, fromEl, toEl].filter(Boolean).forEach(function (el) {
+          el.addEventListener("input", loadTrips);
+          el.addEventListener("change", loadTrips);
+        });
+
+        loadTrips();
+      });
+    })();
+  </script>
+</body>
+</html>

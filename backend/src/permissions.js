@@ -32,6 +32,11 @@ const ROLE_MODULES = {
     {
       title: "Delivery trips and fingerprint confirmation",
       phase: "Phase 4",
+      href: "dispatch.html",
+      actionLabel: "Open dispatch",
+      secondaryHref: "trips.html",
+      secondaryLabel: "View trips",
+      status: "Ready",
       desc: "Confirm godown dispatches and returns with delivery agent fingerprints and track trip durations."
     },
     {
@@ -77,6 +82,11 @@ const ROLE_MODULES = {
     {
       title: "Dispatch and return confirmation",
       phase: "Phase 4",
+      href: "dispatch.html",
+      actionLabel: "Open dispatch",
+      secondaryHref: "return.html",
+      secondaryLabel: "Open return",
+      status: "Ready",
       desc: "Record outgoing full cylinders and returned empties/undelivered cylinders verified by the delivery agent's fingerprint."
     },
     {
@@ -107,6 +117,11 @@ const ROLE_MODULES = {
     {
       title: "Dispatch and return confirmation",
       phase: "Phase 4",
+      href: "dispatch.html",
+      actionLabel: "Open dispatch",
+      secondaryHref: "return.html",
+      secondaryLabel: "Open return",
+      status: "Ready",
       desc: "Record outgoing full cylinders and returned empties/undelivered cylinders verified by the delivery agent's fingerprint."
     },
     {
@@ -127,6 +142,11 @@ const ROLE_MODULES = {
     {
       title: "My trips and deliveries",
       phase: "Phase 4",
+      href: "trips.html",
+      actionLabel: "View my trips",
+      secondaryHref: "attendance.html",
+      secondaryLabel: "My attendance",
+      status: "Ready",
       desc: "View your own dispatch quantities, returned undelivered cylinders, completed deliveries, and trip durations."
     }
   ],

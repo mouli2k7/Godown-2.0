@@ -24,6 +24,14 @@
       '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path><line x1="9" y1="7" x2="16" y2="7"></line><line x1="9" y1="11" x2="16" y2="11"></line></svg>',
     "stock-count":
       '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>',
+    dispatch:
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>',
+    "return":
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>',
+    trips:
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>',
+    "trip-detail":
+      '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>',
     warning:
       '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>',
     fullChipIcon:
@@ -242,6 +250,46 @@
         });
       }
     }
+  }
+
+  function renderBottomTabs(roleKey, pageKey) {
+    var existing = document.getElementById("app-bottom-tabs");
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+    var tabs = null;
+    if (roleKey === "godown" || roleKey === "godown_manager") {
+      tabs = [
+        { pageKey: "dispatch", label: "Dispatch", href: "dispatch.html" },
+        { pageKey: "return", label: "Return", href: "return.html" },
+        { pageKey: "trips", label: "Trips", href: "trips.html" },
+        { pageKey: "stock", label: "Stock", href: "stock.html" }
+      ];
+    } else if (roleKey === "delivery") {
+      tabs = [
+        { pageKey: "trips", label: "My trips", href: "trips.html" },
+        { pageKey: "attendance", label: "Attendance", href: "attendance.html" },
+        { pageKey: "staff-profile", label: "Profile", href: "staff-profile.html" },
+        { pageKey: "dashboard", label: "Overview", href: "dashboard.html" }
+      ];
+    }
+    if (!tabs) return;
+    var nav = document.createElement("nav");
+    nav.id = "app-bottom-tabs";
+    nav.className = "bottom-tabs";
+    nav.setAttribute("aria-label", "Quick navigation");
+    nav.innerHTML = tabs
+      .map(function (t) {
+        var active = t.pageKey === pageKey || (pageKey === "trip-detail" && t.pageKey === "trips");
+        return (
+          '<a class="bottom-tab' + (active ? " is-active" : "") + '" href="' + escapeHtml(t.href) + '">' +
+          (ICONS[t.pageKey] || "") +
+          "<span>" + escapeHtml(t.label) + "</span>" +
+          "</a>"
+        );
+      })
+      .join("");
+    document.body.appendChild(nav);
   }
 
   function renderFooter() {
@@ -465,6 +513,9 @@
       }
 
       renderFooter();
+      if (context.isSignedIn) {
+        renderBottomTabs(context.effectiveRole, pageKey);
+      }
 
       var pageBody = document.getElementById("app-page-content");
       if (!context.isSignedIn) {

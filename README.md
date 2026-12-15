@@ -526,14 +526,14 @@ Stock balances can be reproduced from the opening stock and recorded movements, 
 
 ### Tasks
 
-- [ ] Create delivery-agent trip records with unique trip IDs.
-- [ ] Record dispatch quantities.
-- [ ] Associate each return with the correct open trip.
-- [ ] Integrate fingerprint confirmation for dispatch and return.
-- [ ] Calculate delivered quantities and trip duration.
-- [ ] Handle failed scans, duplicate submissions and mismatched quantities.
-- [ ] Support multiple trips per agent per day (detailed rules **TBD**).
-- [ ] Connect every confirmed transaction to the stock ledger.
+- [x] Create delivery-agent trip records with unique trip IDs. *(`T-0001`, ... in `trips` table; default one active `pending`/`open` trip per agent at a time, pending owner confirmation)*
+- [x] Record dispatch quantities. *(Pending dispatch saves zero stock change; creator or admin can cancel pending)*
+- [x] Associate each return with the correct open trip.
+- [ ] Integrate fingerprint confirmation for dispatch and return. *(Backend + UI flow built on `scannerAdapter` — `SCANNER_MODE=simulator` and admin manual fallback work; real scanner hardware mode `device` remains pending hardware selection in [docs/hardware-validation.md](docs/hardware-validation.md))*
+- [x] Calculate delivered quantities and trip duration. *(Server computes `delivered = dispatched - returned_undelivered` and `trip_duration = return_at - dispatch_at`)*
+- [x] Handle failed scans, duplicate submissions and mismatched quantities. *(Shows `"Not confirmed. Nothing was saved."`; `idempotencyKey` prevents duplicates; `empty_returned != delivered` marks `returned_with_exception` with required note)*
+- [x] Support multiple trips per agent per day (detailed rules **TBD**). *(Enforced default: one active trip per agent at a time, multiple sequential trips per day allowed; pending owner confirmation)*
+- [x] Connect every confirmed transaction to the stock ledger. *(Trip and `dispatch_out` / `return_full_undelivered` / `return_empty` entries commit in one database transaction)*
 
 ### Dispatch record
 
@@ -594,9 +594,9 @@ Empty cylinders returned are a separate measure and are not added to the deliver
 
 ### Decisions needed
 
-- Who may create dispatch and return entries? (**TBD**)
-- How should a failed fingerprint scan be handled? (**TBD**)
-- Should delivery agents see assigned customer orders? (**TBD**)
+- Who may create dispatch and return entries? *(Original: **TBD**.)* **Default enforced (pending owner confirmation):** `admin`, `godown_manager`, and `godown` staff (still requires the delivery agent's fingerprint).
+- How should a failed fingerprint scan be handled? *(Original: **TBD**.)* Shows `"Not confirmed. Nothing was saved."` and **default enforced (pending owner confirmation):** `admin` may confirm manually with a written reason (logged to `audit_log`).
+- Should delivery agents see assigned customer orders? (**TBD** — customer orders not built in Phase 4).
 
 ### Deliverables
 
@@ -956,7 +956,7 @@ hp-gas-management/
 | Technology and hardware selection | Not selected (v1.0). Update: Front-end prototype HTML/CSS/JS; **Backend & database selected: Node.js, Express and PostgreSQL**; hosting and fingerprint scanner still TBD |
 | Build approach (website, viewable after every phase) | Decided in v1.1 |
 | Visual design ([DESIGN.md](DESIGN.md)) | Drafted in v1.1 |
-| Implementation | Not started (v1.0). Phases 0, 1, 2, and 3 built (Express/PostgreSQL backend, migrations, RBAC, staff profiles, 3-finger enrollment simulator, attendance kiosk, append-only stock ledger, physical counts, and tests) |
+| Implementation | Not started (v1.0). Phases 0, 1, 2, 3, and 4 built (Express/PostgreSQL backend, migrations, RBAC, attendance, append-only stock ledger, physical counts, delivery trips & confirmation flow, and tests; real scanner hardware integration still pending) |
 
 ### Running the Application Locally (macOS)
 
@@ -1024,5 +1024,6 @@ hp-gas-management/
 | 1.1 (Phase 2) | December 2026 | Built Phase 2 Staff Profiles & Attendance (backend + frontend): `002_phase2_attendance.sql` (`godown_manager` role, `joined_date`, `fingerprint_templates`, `attendance_records`), `assets/js/scanner-sim.js` (`enroll`/`identify` adapter), `backend/src/routes/employees.js` & `attendance.js` (UTC storage, `Asia/Kolkata` display, 1-minute repeat-scan ignore, one check-in/out per day, admin forgotten check-out, office pending manual entry & admin approval/rejection, server-side RBAC, audit logging), `pages/staff-profile.html`, `finger-enrollment.html`, `attendance-kiosk.html`, `attendance.html`, updated `docs/permissions.md` & tests |
 | 1.1 (Phase 2 Fix) | December 2026 | Enforced honest scanner availability via `SCANNER_MODE` (`none` default, `simulator` dev/demo-only blocked when `NODE_ENV=production`, `device` reserved/not implemented). Added `003_scanner_mode_tracking.sql` (`is_simulated` flag on templates and attendance), `backend/src/services/scannerAdapter.js`, `GET /api/scanner/status`, unavailable/manual-fallback UI + "Check scanner again" button on enrollment & kiosk pages, `backend/scripts/cleanup-simulator.js` dry-run/confirm cleanup script, updated `docs/hardware-validation.md`, and added `tests/scanner-mode.test.js` |
 | 1.1 (Phase 3) | December 2026 | Built Phase 3 Cylinder Stock Ledger (backend + frontend): [docs/inventory-model.md](docs/inventory-model.md) (6 categories + 10 double-entry movements + worked examples), `004_phase3_stock_ledger.sql` (append-only `stock_ledger_entries` with `UPDATE`/`DELETE` triggers and `physical_stock_counts`), `backend/src/services/stockService.js` & `backend/src/routes/stock.js` (ledger-derived balances, negative balance rejection, `idempotencyKey` duplicate protection, per-agent discrepancy breakdown, server RBAC), `pages/stock.html`, `pages/stock-ledger.html`, `pages/stock-count.html`, explicit `npm run seed:demo` script, updated `docs/permissions.md`, and `tests/phase3.test.js` |
+| 1.1 (Phase 4) | December 2026 | Built Phase 4 Delivery Trips & Fingerprint Confirmation (backend + frontend): `005_phase4_trips.sql` (`trips` table with one-active-trip-per-agent constraint and idempotency keys), `backend/src/services/tripService.js` & `backend/src/routes/trips.js` (atomic dispatch/return confirmation + ledger entries in one transaction, `delivered` & duration calculation, `SCANNER_MODE` enforcement, wrong-agent rejection, admin manual fallback, exception flagging), `pages/dispatch.html`, `pages/return.html`, `pages/trips.html`, `pages/trip-detail.html`, mobile bottom tabs, updated `docs/permissions.md` & `docs/workflows.md`, and `tests/phase4.test.js` (real scanner device integration still pending) |
 
 > Future additions should be appended without deleting earlier requirements. When a decision changes, document both the original idea and the new decision.

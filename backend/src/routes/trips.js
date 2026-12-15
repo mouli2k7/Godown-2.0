@@ -1,0 +1,129 @@
+const express = require("express");
+const { requireRole } = require("../middleware/auth");
+const {
+  listDeliveryAgentsForDispatch,
+  listTrips,
+  getTripDetail,
+  createPendingDispatch,
+  confirmDispatch,
+  cancelPendingDispatch,
+  confirmReturn
+} = require("../services/tripService");
+
+function createTripsRouter({ pool, scannerAdapter }) {
+  const router = express.Router();
+  const canOperateTrips = requireRole("admin", "godown_manager", "godown");
+  const canViewTrips = requireRole("admin", "godown_manager", "godown", "delivery");
+
+  router.get("/agents", canOperateTrips, async (req, res, next) => {
+    try {
+      const agents = await listDeliveryAgentsForDispatch(pool);
+      return res.json({ agents });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/", canViewTrips, async (req, res, next) => {
+    try {
+      const result = await listTrips(pool, req.user, {
+        status: req.query.status,
+        agentId: req.query.agentId,
+        dateFrom: req.query.dateFrom,
+        dateTo: req.query.dateTo,
+        search: req.query.search
+      });
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({
+        trips: result.trips,
+        summary: result.summary,
+        agents: result.agents
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/:id", canViewTrips, async (req, res, next) => {
+    try {
+      const result = await getTripDetail(pool, req.user, req.params.id);
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.json({
+        trip: result.trip,
+        ledgerEntries: result.ledgerEntries
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/dispatch-pending", canOperateTrips, async (req, res, next) => {
+    try {
+      const result = await createPendingDispatch(pool, req.body || {}, req.user);
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(result.status).json({
+        trip: result.trip,
+        duplicate: Boolean(result.duplicate)
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/:id/confirm-dispatch", canOperateTrips, async (req, res, next) => {
+    try {
+      const result = await confirmDispatch(pool, scannerAdapter, req.params.id, req.body || {}, req.user);
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(result.status).json({
+        trip: result.trip,
+        ledgerEntry: result.ledgerEntry || null,
+        balances: result.balances,
+        duplicate: Boolean(result.duplicate)
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/:id/cancel", canOperateTrips, async (req, res, next) => {
+    try {
+      const result = await cancelPendingDispatch(pool, req.params.id, req.user);
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(result.status).json({ trip: result.trip });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/:id/confirm-return", canOperateTrips, async (req, res, next) => {
+    try {
+      const result = await confirmReturn(pool, scannerAdapter, req.params.id, req.body || {}, req.user);
+      if (result.error) {
+        return res.status(result.status).json({ error: result.error });
+      }
+      return res.status(result.status).json({
+        trip: result.trip,
+        balances: result.balances,
+        duplicate: Boolean(result.duplicate)
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  return router;
+}
+
+module.exports = {
+  createTripsRouter
+};

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trip detail — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      window.HPG_UI.initShell({
+        pageKey: "trip-detail",
+        pageTitle: "Trip detail"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var params = new URLSearchParams(window.location.search);
+        var tripId = params.get("id");
+        var role = shell.context.effectiveRole;
+        var isDelivery = role === "delivery";
+
+        if (!tripId) {
+          root.innerHTML =
+            '<div class="page-header"><div><h1>Trip detail</h1></div></div>' +
+            '<div class="empty-state"><p>Select a trip from the trips list first.</p><a class="btn btn-primary" href="trips.html">Back to trips</a></div>';
+          return;
+        }
+
+        function loadDetail() {
+          window.HPG_API.getTripDetail(tripId).then(function (res) {
+            if (!res.ok) {
+              root.innerHTML =
+                '<div class="page-header"><div><h1>Trip detail</h1></div></div>' +
+                '<div class="alert alert-error"><div class="alert-body">' + ui.ICONS.warning + "<span>" + esc(res.error || "Trip not found.") + "</span></div></div>" +
+                '<div style="margin-top:var(--space-4);"><a class="btn btn-secondary" href="trips.html">Back to trips</a></div>';
+              return;
+            }
+
+            var t = res.data.trip;
+            var entries = res.data.ledgerEntries || [];
+            var badgeCls = t.status === "returned" ? "badge badge-confirmed"
+              : t.status === "returned_with_exception" ? "badge badge-error"
+              : t.status === "open" ? "badge badge-info"
+              : "badge badge-pending";
+
+            var canCancel = t.status === "pending" && !isDelivery && (role === "admin" || String(t.dispatchRecordedById) === String(shell.context.effectiveUser.id));
+
+            var ledgerRows = entries.length === 0
+              ? '<p class="muted">No ledger entries linked yet (trip is pending or cancelled).</p>'
+              : '<div class="ledger-wrap"><table class="ledger ledger-responsive"><thead><tr>' +
+                '<th scope="col">ID</th><th scope="col">Movement</th><th scope="col">Category</th><th scope="col" class="num">Qty</th><th scope="col">Time</th>' +
+                "</tr></thead><tbody>" +
+                entries.map(function (e) {
+                  var fromH = e.fromCategory ? ui.renderCylinderChip(e.fromCategory) : "External";
+                  var toH = e.toCategory ? ui.renderCylinderChip(e.toCategory) : "Write-off";
+                  return "<tr><td><strong>" + esc(e.transactionId) + "</strong></td><td data-label=\"Movement\">" + esc(e.movementLabel) + "</td><td data-label=\"Category\">" + fromH + " &rarr; " + toH + "</td><td data-label=\"Qty\" class=\"num tabular-nums\"><strong>" + Number(e.quantity) + "</strong></td><td data-label=\"Time\" class=\"tabular-nums\">" + esc(ui.formatIstTimestamp(e.occurredAt)) + "</td></tr>";
+                }).join("") +
+                "</tbody></table></div>";
+
+            root.innerHTML =
+              '<div class="page-header">' +
+              "<div>" +
+              "<h1>Trip " + esc(t.tripCode) + "</h1>" +
+              '<p class="page-subtitle">Delivery agent: ' + esc(t.deliveryAgentName) + " (" + esc(t.deliveryAgentCode) + ")</p>" +
+              "</div>" +
+              '<div class="page-actions">' +
+              '<a class="btn btn-secondary" href="trips.html">Back to trips</a>' +
+              (t.status === "open" && !isDelivery ? '<a class="btn btn-primary" href="return.html">Record return</a>' : "") +
+              (canCancel ? '<button type="button" id="detail-cancel-btn" class="btn btn-danger">Cancel pending</button>' : "") +
+              "</div>" +
+              "</div>" +
+              '<section class="section">' +
+              '<div class="tally">' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(t.fullDispatched) + '</div><div class="tally-label">Full dispatched</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + (t.fullReturnedUndelivered !== null ? Number(t.fullReturnedUndelivered) : "—") + '</div><div class="tally-label">Returned undelivered</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + (t.deliveredCount !== null ? Number(t.deliveredCount) : "—") + '</div><div class="tally-label">Delivered</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + (t.emptyReturned !== null ? Number(t.emptyReturned) : "—") + '</div><div class="tally-label">Empties returned</div></div>' +
+              "</div>" +
+              "</section>" +
+              (t.status === "returned_with_exception"
+                ? '<section class="section"><div class="alert alert-error"><div class="alert-body">' + ui.ICONS.warning + "<span><strong>Exception:</strong> " + esc(t.returnExceptionNote) + "</span></div></div></section>"
+                : "") +
+              '<section class="section">' +
+              '<div class="review-summary">' +
+              '<div class="review-row"><span class="review-label">Status</span><span class="review-value"><span class="' + badgeCls + '">' + esc(t.status) + "</span></span></div>" +
+              '<div class="review-row"><span class="review-label">Dispatch time</span><span class="review-value tabular-nums">' + esc(t.dispatchAt ? ui.formatIstTimestamp(t.dispatchAt) : "Not confirmed") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Dispatch verification</span><span class="review-value">' + esc(t.dispatchVerificationMethod || "pending") + (t.dispatchManualReason ? " (" + esc(t.dispatchManualReason) + ")" : "") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Return time</span><span class="review-value tabular-nums">' + esc(t.returnAt ? ui.formatIstTimestamp(t.returnAt) : "Not returned yet") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Trip duration</span><span class="review-value tabular-nums">' + esc(t.tripDurationMinutes !== null ? ui.formatDuration(t.tripDurationMinutes) : "—") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Return verification</span><span class="review-value">' + esc(t.returnVerificationMethod || "—") + (t.returnManualReason ? " (" + esc(t.returnManualReason) + ")" : "") + "</span></div>" +
+              "</div>" +
+              "</section>" +
+              '<section class="section">' +
+              '<div class="section-header"><h2>Linked stock ledger entries</h2><p>Written atomically when dispatch and return were confirmed.</p></div>' +
+              ledgerRows +
+              "</section>";
+
+            var cancelBtn = document.getElementById("detail-cancel-btn");
+            if (cancelBtn) {
+              cancelBtn.addEventListener("click", function () {
+                window.HPG_API.cancelPendingDispatch(t.id).then(function (cRes) {
+                  if (!cRes.ok) {
+                    ui.showToast(cRes.error || "Could not cancel.", true);
+                    return;
+                  }
+                  ui.showToast("Pending dispatch cancelled.", false);
+                  loadDetail();
+                });
+              });
+            }
+          });
+        }
+
+        loadDetail();
+      });
+    })();
+  </script>
+</body>
+</html>

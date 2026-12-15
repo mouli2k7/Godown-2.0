@@ -42,9 +42,10 @@
 ## 3. Remaining Open Questions (Future Phases)
 
 - **Confirm proposed roles & permissions:** Owner confirmation needed for adding the `Godown manager` role and allowing `Office staff` to enter manual attendance for others on scanner failure.
-- **Dispatch and return creation (Phase 4):** Who besides Godown staff, Godown manager *(if confirmed)*, and Admin may create dispatch and return entries? (**TBD**)
-- **Dispatch/return failed fingerprint scan (Phase 4):** How should failed scans during dispatch/return be handled beyond showing "Not confirmed"? (**TBD**)
-- **Assigned customer orders (Phase 4):** Should Delivery staff see assigned customer orders? (**TBD**)
+- **Dispatch and return creation (Phase 4):** *Original: TBD.* **Default enforced (pending owner confirmation):** `admin`, `godown_manager`, and `godown` staff can create dispatches and returns; every dispatch and return requires the delivery agent's fingerprint (or admin manual confirmation with a written reason).
+- **Dispatch/return failed fingerprint scan (Phase 4):** *Original: TBD.* **Default enforced:** Failed scans show `"Not confirmed. Nothing was saved."` and leave stock unchanged; `admin` may confirm manually with a written reason (logged to `audit_log`).
+- **One active trip per agent (Phase 4):** *Original multiple-trip rules: TBD.* **Default enforced (pending owner confirmation):** One `pending` or `open` trip per delivery agent at a time; multiple completed trips per day are allowed one after another.
+- **Assigned customer orders (Phase 4):** **TBD** (not built yet).
 - **Daily dashboard limited view (Phase 6):** Admin only initially; whether Godown staff or Godown manager receive a limited view later is **TBD**.
 
 ---
@@ -75,3 +76,16 @@
 | `POST /api/stock/movements` (operational receipts, plant refills, agent dispatches/returns, `damaged_marked`, `missing_disputed`) | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
 | `POST /api/stock/movements` (`opening_stock` at go-live and `approved_adjustment` for discrepancies) | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
 | `POST /api/stock/counts` (start/end-of-day physical counts) | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
+
+---
+
+## 6. Phase 4 Server & Page Access Enforcement (Delivery Trips & Confirmation, Proposed Defaults)
+
+| Route / Endpoint | Admin | Godown Manager *(Proposed)* | Godown Staff | Office Staff | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|---|
+| `GET /pages/dispatch.html`, `GET /pages/return.html` | Yes | Yes | Yes | `403` | `403` | `403` | `401` |
+| `GET /pages/trips.html`, `GET /pages/trip-detail.html` | Yes | Yes | Yes | `403` | Own trips only (`403` others) | `403` | `401` |
+| `GET /api/trips`, `GET /api/trips/:id` | All trips | All trips | All trips | `403` | Own trips only (`403` others) | `403` | `401` |
+| `GET /api/trips/agents`, `POST /api/trips/dispatch-pending`, `POST /api/trips/:id/confirm-dispatch`, `POST /api/trips/:id/confirm-return` | Yes | Yes | Yes | `403` | `403` | `403` | `401` |
+| `POST /api/trips/:id/cancel` (pending dispatch only) | Yes | Creator only | Creator only | `403` | `403` | `403` | `401` |
+| Manual dispatch/return confirmation without fingerprint (`manualConfirm=true`) | Yes *(with reason)* | `403` | `403` | `403` | `403` | `403` | `401` |

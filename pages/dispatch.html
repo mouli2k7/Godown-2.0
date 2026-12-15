@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dispatch — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .step-trail {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+      font-size: 0.9375rem;
+      color: var(--ink-muted);
+      margin-bottom: var(--space-4);
+    }
+    .step-trail .is-current {
+      color: var(--blue-700);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/scanner-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      function makeKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+          return "dsp-" + window.crypto.randomUUID();
+        }
+        return "dsp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "dispatch",
+        pageTitle: "Godown dispatch"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var isAdmin = role === "admin";
+        var serverMode = window.HPG_API.isServerMode();
+
+        var agents = [];
+        var pendingTrips = [];
+        var fullAvailable = 0;
+        var scannerStatus = { mode: "none", available: false, isSimulated: false, message: "" };
+        var selectedAgentId = null;
+        var quantity = 6;
+        var activePendingTrip = null;
+        var confirmedTrip = null;
+        var pendingCreateKey = makeKey();
+        var confirmKey = makeKey();
+        var busy = false;
+
+        function loadAll() {
+          Promise.all([
+            window.HPG_API.getTripAgents(),
+            window.HPG_API.getStockBalances(),
+            window.HPG_API.getTrips({ status: "pending" }),
+            window.HPG_API.getScannerStatus()
+          ]).then(function (results) {
+            var agentsRes = results[0];
+            var balRes = results[1];
+            var pendingRes = results[2];
+            var scanRes = results[3];
+
+            agents = agentsRes.ok ? (agentsRes.data.agents || []) : [];
+            fullAvailable = balRes.ok && balRes.data.balances ? Number(balRes.data.balances.full || 0) : 0;
+            pendingTrips = pendingRes.ok ? (pendingRes.data.trips || []) : [];
+            scannerStatus = scanRes || { mode: "none", available: false, message: "Fingerprint scanner not available." };
+
+            if (!activePendingTrip && pendingTrips.length > 0 && !confirmedTrip) {
+              activePendingTrip = pendingTrips[0];
+            }
+            render();
+          });
+        }
+
+        function render() {
+          var stepLabel = confirmedTrip
+            ? "1. Agent &middot; 2. Quantity &middot; <span class=\"is-current\">3. Confirmed</span>"
+            : activePendingTrip
+              ? "1. Agent &middot; 2. Quantity &middot; <span class=\"is-current\">3. Review &amp; confirm with fingerprint</span>"
+              : "<span class=\"is-current\">1. Pick agent &amp; 2. Quantity</span> &middot; 3. Review &amp; confirm";
+
+          var simBanner = scannerStatus.mode === "simulator"
+            ? '<div class="alert alert-warning proto-only" style="margin-bottom:var(--space-4);" role="status"><div class="alert-body">' +
+              ui.ICONS.info + "<strong>Simulated scanner. Not real fingerprints.</strong></div></div>"
+            : "";
+
+          var bodyHtml = "";
+          if (confirmedTrip) {
+            bodyHtml =
+              '<section class="stack-5">' +
+              '<div class="fingerprint-panel">' +
+              '<div class="stamp"><span class="stamp-title">Confirmed</span><span class="stamp-time tabular-nums">' + esc(ui.formatIstTimestamp(confirmedTrip.dispatchAt)) + "</span></div>" +
+              "<h2>Dispatch confirmed for " + esc(confirmedTrip.deliveryAgentName) + "</h2>" +
+              '<p class="muted" style="margin:0;">Trip ' + esc(confirmedTrip.tripCode) + " is now open and " + Number(confirmedTrip.fullDispatched) + " full cylinders moved to out with delivery agents.</p>" +
+              '<div class="cluster" style="width:100%;">' +
+              '<a class="btn btn-primary btn-godown" href="trip-detail.html?id=' + encodeURIComponent(confirmedTrip.tripCode) + '">View trip ' + esc(confirmedTrip.tripCode) + "</a>" +
+              '<button type="button" id="dsp-new-btn" class="btn btn-secondary btn-godown">Start another dispatch</button>' +
+              "</div>" +
+              "</div>" +
+              "</section>";
+          } else if (activePendingTrip) {
+            var wrongAgents = agents.filter(function (a) {
+              return String(a.id) !== String(activePendingTrip.deliveryAgentId) && a.employeeCode !== activePendingTrip.deliveryAgentCode;
+            });
+
+            var scannerBlock = "";
+            if (scannerStatus.mode === "simulator") {
+              scannerBlock =
+                '<div class="panel proto-only stack-4" style="max-width:36rem;">' +
+                '<div class="type-caption" style="color:var(--blue-700);font-weight:600;">Scanner simulator (SCANNER_MODE=simulator)</div>' +
+                '<p class="type-table muted" style="margin:0;">Ask <strong>' + esc(activePendingTrip.deliveryAgentName) + "</strong> to scan a registered finger to confirm this dispatch.</p>" +
+                '<div class="cluster">' +
+                '<button type="button" id="dsp-scan-match" class="btn btn-primary btn-godown">Confirm with agent fingerprint</button>' +
+                (wrongAgents.length > 0
+                  ? '<button type="button" id="dsp-scan-wrong" class="btn btn-secondary">Simulate wrong agent (' + esc(wrongAgents[0].name) + ")</button>"
+                  : "") +
+                '<button type="button" id="dsp-scan-fail" class="btn btn-secondary">Simulate failed scan</button>' +
+                '<button type="button" id="dsp-scan-conn" class="btn btn-danger">Simulate no connection</button>' +
+                "</div>" +
+                "</div>";
+            } else {
+              scannerBlock =
+                '<div class="alert alert-error" style="max-width:36rem;" role="alert">' +
+                '<div class="alert-body" style="flex-direction:column;align-items:flex-start;gap:var(--space-3);">' +
+                '<div style="display:flex;gap:var(--space-2);align-items:center;">' + ui.ICONS.warning + "<strong>" + esc(scannerStatus.message || "Fingerprint scanner not available.") + "</strong></div>" +
+                '<p style="margin:0;">Dispatches stay pending and change no stock until confirmed.</p>' +
+                '<button type="button" id="dsp-recheck-scanner" class="btn btn-secondary">Check scanner again</button>' +
+                "</div>" +
+                "</div>";
+            }
+
+            var adminFallback = isAdmin
+              ? '<div class="panel stack-3" style="max-width:36rem;">' +
+                '<h3>Admin manual confirmation fallback</h3>' +
+                '<p class="type-caption" style="margin:0;">If the fingerprint scanner is unavailable, the admin can confirm manually with a written reason (logged to audit history).</p>' +
+                '<div class="field"><label class="field-label" for="dsp-manual-reason">Reason for manual confirmation</label><input id="dsp-manual-reason" class="field-control" type="text" placeholder="e.g. Godown scanner offline"></div>' +
+                '<div><button type="button" id="dsp-manual-confirm" class="btn btn-secondary">Confirm manually as Admin</button></div>' +
+                "</div>"
+              : "";
+
+            bodyHtml =
+              '<section class="stack-5">' +
+              '<div class="alert alert-warning" style="max-width:36rem;">' +
+              '<div class="alert-body">' + ui.ICONS.info + "<span>Pending dispatch " + esc(activePendingTrip.tripCode) + ". No stock has changed yet.</span></div>" +
+              "</div>" +
+              '<div class="review-summary">' +
+              '<div class="review-row"><span class="review-label">Trip ID</span><span class="review-value">' + esc(activePendingTrip.tripCode) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Delivery agent</span><span class="review-value">' + esc(activePendingTrip.deliveryAgentName) + " (" + esc(activePendingTrip.deliveryAgentCode) + ")</span></div>" +
+              '<div class="review-row"><span class="review-label">Full cylinders out</span><span class="review-value">' + ui.renderCylinderChip("full", Number(activePendingTrip.fullDispatched) + " Full") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Status</span><span class="review-value"><span class="badge badge-pending">Pending fingerprint</span></span></div>' +
+              "</div>" +
+              '<div id="dsp-confirm-error" class="alert alert-error is-hidden" style="max-width:36rem;" role="alert" aria-live="polite">' +
+              '<div class="alert-body">' + ui.ICONS.cross + '<span id="dsp-confirm-error-text"></span></div>' +
+              "</div>" +
+              '<div id="dsp-fp-panel" class="fingerprint-panel">' +
+              '<div class="fingerprint-icon-box">' + ui.ICONS["finger-enrollment"] + "</div>" +
+              "<h2>Ask " + esc(activePendingTrip.deliveryAgentName) + " to place a registered finger on the scanner</h2>" +
+              '<p class="muted" style="margin:0;">Stock changes only after confirmation succeeds.</p>' +
+              "</div>" +
+              scannerBlock +
+              adminFallback +
+              '<div class="cluster">' +
+              '<button type="button" id="dsp-cancel-pending" class="btn btn-danger">Cancel pending dispatch</button>' +
+              "</div>" +
+              "</section>";
+          } else {
+            var agentRows = agents
+              .map(function (a) {
+                var selected = selectedAgentId && String(selectedAgentId) === String(a.id);
+                var disabled = Boolean(a.activeTrip);
+                var meta = a.activeTrip
+                  ? "Has " + a.activeTrip.status + " trip " + a.activeTrip.tripCode
+                  : (a.hasEnrolledFingers ? a.enrolledFingers.length + " finger(s) enrolled" : "No finger enrolled");
+                return (
+                  '<li class="agent-picker-item">' +
+                  '<button type="button" class="agent-picker-btn' + (selected ? " is-selected" : "") + '" data-agent-id="' + esc(a.id) + '"' + (disabled ? " disabled" : "") + ">" +
+                  '<span><strong>' + esc(a.name) + '</strong> <span class="type-caption">(' + esc(a.employeeCode) + ")</span></span>" +
+                  '<span class="agent-picker-meta">' + esc(meta) + "</span>" +
+                  "</button>" +
+                  "</li>"
+                );
+              })
+              .join("");
+
+            bodyHtml =
+              '<section class="stack-5">' +
+              '<div class="alert alert-info" style="max-width:36rem;">' +
+              '<div class="alert-body">' + ui.ICONS.info + "<span>Available in godown: <strong>" + fullAvailable + "</strong> full cylinder(s). One active trip per agent at a time.</span></div>" +
+              "</div>" +
+              '<div id="dsp-step1-error" class="alert alert-error is-hidden" style="max-width:36rem;" role="alert" aria-live="polite">' +
+              '<div class="alert-body">' + ui.ICONS.warning + '<span id="dsp-step1-error-text"></span></div>' +
+              "</div>" +
+              '<div class="stack-2">' +
+              '<label class="field-label">1. Who is taking cylinders?</label>' +
+              '<div class="agent-picker">' +
+              '<div class="agent-picker-search"><input id="dsp-agent-search" class="field-control" type="search" placeholder="Search delivery agent"></div>' +
+              '<ul id="dsp-agent-list" class="agent-picker-list">' +
+              (agentRows || '<li style="padding:var(--space-4);" class="muted">No active delivery agents found.</li>') +
+              "</ul>" +
+              "</div>" +
+              "</div>" +
+              '<div class="stepper-block" style="max-width:36rem;">' +
+              '<div class="stepper-header">' + ui.renderCylinderChip("full", "Full cylinders out") + "</div>" +
+              '<div class="stepper">' +
+              '<button type="button" id="dsp-qty-minus" class="btn btn-secondary stepper-btn" aria-label="Decrease quantity">-</button>' +
+              '<input id="dsp-qty-input" class="stepper-input tabular-nums" type="number" min="1" step="1" value="' + Number(quantity) + '" aria-label="Full cylinders out">' +
+              '<button type="button" id="dsp-qty-plus" class="btn btn-secondary stepper-btn" aria-label="Increase quantity">+</button>' +
+              "</div>" +
+              "</div>" +
+              '<div style="max-width:36rem;">' +
+              '<button type="button" id="dsp-review-btn" class="btn btn-primary btn-godown" style="width:100%;">Review dispatch</button>' +
+              "</div>" +
+              "</section>";
+          }
+
+          root.innerHTML =
+            '<div class="page-header">' +
+            "<div>" +
+            "<h1>Godown dispatch</h1>" +
+            '<p class="page-subtitle">Confirm outgoing full cylinders with the delivery agent&rsquo;s fingerprint.</p>' +
+            "</div>" +
+            '<div class="page-actions">' +
+            '<a class="btn btn-secondary" href="return.html">Record return</a>' +
+            '<a class="btn btn-secondary" href="trips.html">All trips</a>' +
+            "</div>" +
+            "</div>" +
+            simBanner +
+            '<div class="step-trail">' + stepLabel + "</div>" +
+            bodyHtml;
+
+          bindEvents();
+        }
+
+        function bindEvents() {
+          var newBtn = document.getElementById("dsp-new-btn");
+          if (newBtn) {
+            newBtn.addEventListener("click", function () {
+              confirmedTrip = null;
+              activePendingTrip = null;
+              selectedAgentId = null;
+              quantity = 6;
+              pendingCreateKey = makeKey();
+              confirmKey = makeKey();
+              loadAll();
+            });
+          }
+
+          var searchEl = document.getElementById("dsp-agent-search");
+          if (searchEl) {
+            searchEl.addEventListener("input", function () {
+              var q = searchEl.value.trim().toLowerCase();
+              document.querySelectorAll("#dsp-agent-list .agent-picker-item").forEach(function (li) {
+                li.style.display = li.textContent.toLowerCase().indexOf(q) !== -1 ? "" : "none";
+              });
+            });
+          }
+
+          document.querySelectorAll("[data-agent-id]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              selectedAgentId = btn.getAttribute("data-agent-id");
+              pendingCreateKey = makeKey();
+              render();
+            });
+          });
+
+          var minusBtn = document.getElementById("dsp-qty-minus");
+          var plusBtn = document.getElementById("dsp-qty-plus");
+          var qtyInput = document.getElementById("dsp-qty-input");
+          if (minusBtn && plusBtn && qtyInput) {
+            minusBtn.addEventListener("click", function () {
+              quantity = Math.max(1, Number(qtyInput.value || 1) - 1);
+              qtyInput.value = String(quantity);
+              pendingCreateKey = makeKey();
+            });
+            plusBtn.addEventListener("click", function () {
+              quantity = Math.max(1, Number(qtyInput.value || 1) + 1);
+              qtyInput.value = String(quantity);
+              pendingCreateKey = makeKey();
+            });
+            qtyInput.addEventListener("input", function () {
+              quantity = Math.max(1, Number(qtyInput.value || 1));
+              pendingCreateKey = makeKey();
+            });
+          }
+
+          var reviewBtn = document.getElementById("dsp-review-btn");
+          if (reviewBtn) {
+            reviewBtn.addEventListener("click", function () {
+              if (busy) return;
+              var errBox = document.getElementById("dsp-step1-error");
+              var errText = document.getElementById("dsp-step1-error-text");
+              errBox.classList.add("is-hidden");
+
+              if (!selectedAgentId) {
+                errText.textContent = "Select a delivery agent first.";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+              var qtyVal = Number(document.getElementById("dsp-qty-input").value);
+              if (!Number.isInteger(qtyVal) || qtyVal <= 0) {
+                errText.textContent = "Full cylinders out must be 1 or more.";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+
+              busy = true;
+              reviewBtn.disabled = true;
+              window.HPG_API.createPendingDispatch(
+                { deliveryAgentId: selectedAgentId, fullDispatched: qtyVal, idempotencyKey: pendingCreateKey },
+                shell.context.effectiveUser
+              ).then(function (res) {
+                busy = false;
+                if (!res.ok) {
+                  reviewBtn.disabled = false;
+                  errText.textContent = res.error || "Could not prepare dispatch.";
+                  errBox.classList.remove("is-hidden");
+                  return;
+                }
+                activePendingTrip = res.data.trip;
+                confirmKey = makeKey();
+                render();
+              });
+            });
+          }
+
+          var recheckBtn = document.getElementById("dsp-recheck-scanner");
+          if (recheckBtn) {
+            recheckBtn.addEventListener("click", loadAll);
+          }
+
+          var cancelBtn = document.getElementById("dsp-cancel-pending");
+          if (cancelBtn && activePendingTrip) {
+            cancelBtn.addEventListener("click", function () {
+              if (busy) return;
+              busy = true;
+              window.HPG_API.cancelPendingDispatch(activePendingTrip.id).then(function (res) {
+                busy = false;
+                if (!res.ok) {
+                  var errEl = document.getElementById("dsp-confirm-error");
+                  document.getElementById("dsp-confirm-error-text").textContent = res.error || "Could not cancel.";
+                  errEl.classList.remove("is-hidden");
+                  return;
+                }
+                activePendingTrip = null;
+                pendingCreateKey = makeKey();
+                ui.showToast("Pending dispatch cancelled. No stock changed.", false);
+                loadAll();
+              });
+            });
+          }
+
+          function submitConfirm(payload) {
+            if (busy || !activePendingTrip) return;
+            var errEl = document.getElementById("dsp-confirm-error");
+            var errText = document.getElementById("dsp-confirm-error-text");
+            errEl.classList.add("is-hidden");
+
+            busy = true;
+            window.HPG_API.confirmDispatch(activePendingTrip.id, payload, shell.context.effectiveUser).then(function (res) {
+              busy = false;
+              if (!res.ok) {
+                errText.textContent = res.error || "Not confirmed. Nothing was saved.";
+                errEl.classList.remove("is-hidden");
+                return;
+              }
+              confirmedTrip = res.data.trip;
+              activePendingTrip = null;
+              ui.showToast("Dispatch confirmed.", false);
+              render();
+            });
+          }
+
+          var scanMatch = document.getElementById("dsp-scan-match");
+          if (scanMatch && activePendingTrip) {
+            scanMatch.addEventListener("click", function () {
+              submitConfirm({
+                scannedEmployeeId: activePendingTrip.deliveryAgentCode,
+                outcome: "success",
+                idempotencyKey: confirmKey
+              });
+            });
+          }
+
+          var scanWrong = document.getElementById("dsp-scan-wrong");
+          if (scanWrong && activePendingTrip) {
+            scanWrong.addEventListener("click", function () {
+              var wrong = agents.find(function (a) {
+                return String(a.id) !== String(activePendingTrip.deliveryAgentId);
+              });
+              submitConfirm({
+                scannedEmployeeId: wrong ? wrong.employeeCode : "EMP-999",
+                outcome: "success",
+                idempotencyKey: confirmKey
+              });
+            });
+          }
+
+          var scanFail = document.getElementById("dsp-scan-fail");
+          if (scanFail && activePendingTrip) {
+            scanFail.addEventListener("click", function () {
+              submitConfirm({
+                scannedEmployeeId: activePendingTrip.deliveryAgentCode,
+                outcome: "not_matched",
+                idempotencyKey: confirmKey
+              });
+            });
+          }
+
+          var scanConn = document.getElementById("dsp-scan-conn");
+          if (scanConn && activePendingTrip) {
+            scanConn.addEventListener("click", function () {
+              submitConfirm({
+                scannedEmployeeId: activePendingTrip.deliveryAgentCode,
+                outcome: "no_connection",
+                idempotencyKey: confirmKey
+              });
+            });
+          }
+
+          var manualBtn = document.getElementById("dsp-manual-confirm");
+          if (manualBtn && activePendingTrip) {
+            manualBtn.addEventListener("click", function () {
+              var reason = document.getElementById("dsp-manual-reason").value.trim();
+              submitConfirm({
+                manualConfirm: true,
+                manualReason: reason,
+                idempotencyKey: confirmKey
+              });
+            });
+          }
+        }
+
+        loadAll();
+      });
+    })();
+  </script>
+</body>
+</html>

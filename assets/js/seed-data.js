@@ -443,5 +443,40 @@ window.HPG_SEED = {
       status: "matched",
       notes: "Evening physical count verified against ledger"
     }
+  ],
+
+  trips: [
+    {
+      id: 1,
+      tripCode: "T-0001",
+      deliveryAgentId: "EMP-004",
+      deliveryAgentCode: "EMP-004",
+      deliveryAgentName: "Ramesh Kumar",
+      dispatchAt: "2026-12-12T04:15:00Z",
+      dispatchDateIst: "2026-12-12",
+      fullDispatched: 6,
+      dispatchRecordedById: "EMP-008",
+      dispatchRecordedByName: "Prakash Reddy",
+      dispatchConfirmationStatus: "confirmed",
+      dispatchVerificationMethod: "simulated_fingerprint",
+      dispatchManualReason: "",
+      dispatchConfirmedByName: "Ramesh Kumar",
+      dispatchConfirmedAt: "2026-12-12T04:15:00Z",
+      returnAt: "2026-12-12T06:30:00Z",
+      emptyReturned: 4,
+      fullReturnedUndelivered: 2,
+      deliveredCount: 4,
+      tripDurationMinutes: 135,
+      returnRecordedById: "EMP-008",
+      returnRecordedByName: "Prakash Reddy",
+      returnConfirmationStatus: "confirmed",
+      returnVerificationMethod: "simulated_fingerprint",
+      returnManualReason: "",
+      returnConfirmedByName: "Ramesh Kumar",
+      returnConfirmedAt: "2026-12-12T06:30:00Z",
+      returnExceptionNote: "",
+      status: "returned",
+      createdAt: "2026-12-12T04:14:00Z"
+    }
   ]
 };

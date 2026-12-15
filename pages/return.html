@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Godown return — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .step-trail {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+      font-size: 0.9375rem;
+      color: var(--ink-muted);
+      margin-bottom: var(--space-4);
+    }
+    .step-trail .is-current {
+      color: var(--blue-700);
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/scanner-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      function makeKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+          return "ret-" + window.crypto.randomUUID();
+        }
+        return "ret-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "return",
+        pageTitle: "Godown return"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var isAdmin = role === "admin";
+
+        var openTrips = [];
+        var allAgents = [];
+        var scannerStatus = { mode: "none", available: false, isSimulated: false, message: "" };
+        var selectedTrip = null;
+        var emptyReturned = 0;
+        var fullReturnedUndelivered = 0;
+        var exceptionNote = "";
+        var inReview = false;
+        var completedTrip = null;
+        var returnKey = makeKey();
+        var busy = false;
+
+        function loadAll() {
+          Promise.all([
+            window.HPG_API.getTrips({ status: "open" }),
+            window.HPG_API.getTripAgents(),
+            window.HPG_API.getScannerStatus()
+          ]).then(function (results) {
+            var tripsRes = results[0];
+            var agentsRes = results[1];
+            var scanRes = results[2];
+
+            openTrips = tripsRes.ok ? (tripsRes.data.trips || []) : [];
+            allAgents = agentsRes.ok ? (agentsRes.data.agents || []) : [];
+            scannerStatus = scanRes || { mode: "none", available: false, message: "Fingerprint scanner not available." };
+
+            if (selectedTrip) {
+              var stillOpen = openTrips.find(function (t) { return String(t.id) === String(selectedTrip.id); });
+              selectedTrip = stillOpen || null;
+            }
+            render();
+          });
+        }
+
+        function render() {
+          var stepLabel = completedTrip
+            ? "1. Open trip &middot; 2. Quantities &middot; <span class=\"is-current\">3. Confirmed</span>"
+            : inReview
+              ? "1. Open trip &middot; 2. Quantities &middot; <span class=\"is-current\">3. Review &amp; confirm with fingerprint</span>"
+              : selectedTrip
+                ? "1. Open trip &middot; <span class=\"is-current\">2. Quantities</span> &middot; 3. Review &amp; confirm"
+                : "<span class=\"is-current\">1. Pick open trip</span> &middot; 2. Quantities &middot; 3. Review &amp; confirm";
+
+          var simBanner = scannerStatus.mode === "simulator"
+            ? '<div class="alert alert-warning proto-only" style="margin-bottom:var(--space-4);" role="status"><div class="alert-body">' +
+              ui.ICONS.info + "<strong>Simulated scanner. Not real fingerprints.</strong></div></div>"
+            : "";
+
+          var bodyHtml = "";
+          if (completedTrip) {
+            var isExc = completedTrip.status === "returned_with_exception";
+            bodyHtml =
+              '<section class="stack-5">' +
+              '<div class="fingerprint-panel">' +
+              '<div class="stamp"><span class="stamp-title">Confirmed</span><span class="stamp-time tabular-nums">' + esc(ui.formatIstTimestamp(completedTrip.returnAt)) + "</span></div>" +
+              "<h2>Return confirmed for " + esc(completedTrip.tripCode) + "</h2>" +
+              '<p class="muted" style="margin:0;">Delivered: <strong>' + Number(completedTrip.deliveredCount) + "</strong> &middot; Empties returned: <strong>" + Number(completedTrip.emptyReturned) + "</strong> &middot; Full undelivered: <strong>" + Number(completedTrip.fullReturnedUndelivered) + "</strong> &middot; Duration: <strong>" + esc(ui.formatDuration(completedTrip.tripDurationMinutes)) + "</strong>.</p>" +
+              (isExc ? '<div class="badge badge-error">' + ui.ICONS.warning + "Returned with exception: " + esc(completedTrip.returnExceptionNote) + "</div>" : "") +
+              '<div class="cluster">' +
+              '<a class="btn btn-primary btn-godown" href="trip-detail.html?id=' + encodeURIComponent(completedTrip.tripCode) + '">View trip ' + esc(completedTrip.tripCode) + "</a>" +
+              '<button type="button" id="ret-another-btn" class="btn btn-secondary btn-godown">Record another return</button>' +
+              "</div>" +
+              "</div>" +
+              "</section>";
+          } else if (inReview && selectedTrip) {
+            var delivered = Number(selectedTrip.fullDispatched) - Number(fullReturnedUndelivered);
+            var isMismatch = Number(emptyReturned) !== delivered;
+            var wrongAgents = allAgents.filter(function (a) {
+              return String(a.id) !== String(selectedTrip.deliveryAgentId) && a.employeeCode !== selectedTrip.deliveryAgentCode;
+            });
+
+            var scannerBlock = "";
+            if (scannerStatus.mode === "simulator") {
+              scannerBlock =
+                '<div class="panel proto-only stack-4" style="max-width:36rem;">' +
+                '<div class="type-caption" style="color:var(--blue-700);font-weight:600;">Scanner simulator (SCANNER_MODE=simulator)</div>' +
+                '<div class="cluster">' +
+                '<button type="button" id="ret-scan-match" class="btn btn-primary btn-godown">Confirm with agent fingerprint</button>' +
+                (wrongAgents.length > 0
+                  ? '<button type="button" id="ret-scan-wrong" class="btn btn-secondary">Simulate wrong agent (' + esc(wrongAgents[0].name) + ")</button>"
+                  : "") +
+                '<button type="button" id="ret-scan-fail" class="btn btn-secondary">Simulate failed scan</button>' +
+                '<button type="button" id="ret-scan-conn" class="btn btn-danger">Simulate no connection</button>' +
+                "</div>" +
+                "</div>";
+            } else {
+              scannerBlock =
+                '<div class="alert alert-error" style="max-width:36rem;" role="alert">' +
+                '<div class="alert-body" style="flex-direction:column;align-items:flex-start;gap:var(--space-3);">' +
+                '<div style="display:flex;gap:var(--space-2);align-items:center;">' + ui.ICONS.warning + "<strong>" + esc(scannerStatus.message || "Fingerprint scanner not available.") + "</strong></div>" +
+                '<button type="button" id="ret-recheck-scanner" class="btn btn-secondary">Check scanner again</button>' +
+                "</div>" +
+                "</div>";
+            }
+
+            var adminFallback = isAdmin
+              ? '<div class="panel stack-3" style="max-width:36rem;">' +
+                '<h3>Admin manual confirmation fallback</h3>' +
+                '<div class="field"><label class="field-label" for="ret-manual-reason">Reason for manual confirmation</label><input id="ret-manual-reason" class="field-control" type="text" placeholder="e.g. Godown scanner offline"></div>' +
+                '<div><button type="button" id="ret-manual-confirm" class="btn btn-secondary">Confirm manually as Admin</button></div>' +
+                "</div>"
+              : "";
+
+            bodyHtml =
+              '<section class="stack-5">' +
+              '<div class="review-summary">' +
+              '<div class="review-row"><span class="review-label">Trip ID</span><span class="review-value">' + esc(selectedTrip.tripCode) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Delivery agent</span><span class="review-value">' + esc(selectedTrip.deliveryAgentName) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Full dispatched</span><span class="review-value tabular-nums">' + Number(selectedTrip.fullDispatched) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Full returned undelivered</span><span class="review-value">' + ui.renderCylinderChip("full", Number(fullReturnedUndelivered) + " Full back") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Delivered (calculated)</span><span class="review-value tabular-nums"><strong>' + delivered + "</strong></span></div>" +
+              '<div class="review-row"><span class="review-label">Empties returned</span><span class="review-value">' + ui.renderCylinderChip("empty", Number(emptyReturned) + " Empty") + "</span></div>" +
+              (isMismatch
+                ? '<div class="review-row"><span class="review-label">Exception note</span><span class="review-value" style="color:var(--red-700);">' + esc(exceptionNote) + "</span></div>"
+                : "") +
+              "</div>" +
+              '<div id="ret-confirm-error" class="alert alert-error is-hidden" style="max-width:36rem;" role="alert" aria-live="polite">' +
+              '<div class="alert-body">' + ui.ICONS.cross + '<span id="ret-confirm-error-text"></span></div>' +
+              "</div>" +
+              '<div class="fingerprint-panel">' +
+              '<div class="fingerprint-icon-box">' + ui.ICONS["finger-enrollment"] + "</div>" +
+              "<h2>Ask " + esc(selectedTrip.deliveryAgentName) + " to place a registered finger on the scanner</h2>" +
+              '<p class="muted" style="margin:0;">Stock ledger updates only after confirmation succeeds.</p>' +
+              "</div>" +
+              scannerBlock +
+              adminFallback +
+              '<div class="cluster">' +
+              '<button type="button" id="ret-edit-btn" class="btn btn-secondary btn-godown">Edit quantities</button>' +
+              "</div>" +
+              "</section>";
+          } else if (selectedTrip) {
+            var liveDelivered = Number(selectedTrip.fullDispatched) - Number(fullReturnedUndelivered);
+            var liveDiff = Number(emptyReturned) !== liveDelivered;
+
+            bodyHtml =
+              '<section class="stack-5">' +
+              '<div class="panel stack-2" style="max-width:36rem;">' +
+              '<strong>' + esc(selectedTrip.tripCode) + " &middot; " + esc(selectedTrip.deliveryAgentName) + "</strong>" +
+              '<span class="type-caption">Dispatched ' + Number(selectedTrip.fullDispatched) + " full at " + esc(ui.formatIstTimestamp(selectedTrip.dispatchAt)) + "</span>" +
+              "</div>" +
+              '<div id="ret-step2-error" class="alert alert-error is-hidden" style="max-width:36rem;" role="alert" aria-live="polite">' +
+              '<div class="alert-body">' + ui.ICONS.warning + '<span id="ret-step2-error-text"></span></div>' +
+              "</div>" +
+              '<div class="stepper-block" style="max-width:36rem;">' +
+              '<div class="stepper-header">' + ui.renderCylinderChip("empty", "Empty cylinders returned") + "</div>" +
+              '<div class="stepper">' +
+              '<button type="button" id="ret-empty-minus" class="btn btn-secondary stepper-btn" aria-label="Decrease empties">-</button>' +
+              '<input id="ret-empty-input" class="stepper-input tabular-nums" type="number" min="0" step="1" value="' + Number(emptyReturned) + '">' +
+              '<button type="button" id="ret-empty-plus" class="btn btn-secondary stepper-btn" aria-label="Increase empties">+</button>' +
+              "</div>" +
+              "</div>" +
+              '<div class="stepper-block" style="max-width:36rem;">' +
+              '<div class="stepper-header">' + ui.renderCylinderChip("full", "Full cylinders returned undelivered") + "</div>" +
+              '<div class="stepper">' +
+              '<button type="button" id="ret-full-minus" class="btn btn-secondary stepper-btn" aria-label="Decrease undelivered full">-</button>' +
+              '<input id="ret-full-input" class="stepper-input tabular-nums" type="number" min="0" max="' + Number(selectedTrip.fullDispatched) + '" step="1" value="' + Number(fullReturnedUndelivered) + '">' +
+              '<button type="button" id="ret-full-plus" class="btn btn-secondary stepper-btn" aria-label="Increase undelivered full">+</button>' +
+              "</div>" +
+              "</div>" +
+              '<div class="panel stack-2" style="max-width:36rem;">' +
+              '<div class="review-row" style="padding:0;border:none;"><span class="review-label">Calculated delivered</span><strong id="ret-delivered-val" class="type-section tabular-nums">' + liveDelivered + "</strong></div>" +
+              '<div id="ret-exception-wrap" class="' + (liveDiff ? "stack-2" : "is-hidden") + '" style="margin-top:var(--space-2);">' +
+              '<div class="alert alert-warning"><div class="alert-body">' + ui.ICONS.warning + "<span>Empties returned differ from delivered. Trip will be flagged as returned with exception.</span></div></div>" +
+              '<div class="field"><label class="field-label" for="ret-exception-note">Short exception note</label><input id="ret-exception-note" class="field-control" type="text" value="' + esc(exceptionNote) + '" placeholder="Explain why empties differ from delivered"></div>' +
+              "</div>" +
+              "</div>" +
+              '<div class="cluster" style="max-width:36rem;">' +
+              '<button type="button" id="ret-back-trips" class="btn btn-secondary btn-godown">Change trip</button>' +
+              '<button type="button" id="ret-review-btn" class="btn btn-primary btn-godown" style="flex:1;">Review return</button>' +
+              "</div>" +
+              "</section>";
+          } else {
+            var openListHtml = openTrips
+              .map(function (t) {
+                return (
+                  '<li class="agent-picker-item">' +
+                  '<button type="button" class="agent-picker-btn" data-open-trip="' + esc(t.id) + '">' +
+                  '<span><strong>' + esc(t.tripCode) + " &middot; " + esc(t.deliveryAgentName) + "</strong><div class=\"type-caption\">Dispatched " + esc(ui.formatIstTimestamp(t.dispatchAt)) + "</div></span>" +
+                  '<span class="agent-picker-meta">' + Number(t.fullDispatched) + " full out</span>" +
+                  "</button>" +
+                  "</li>"
+                );
+              })
+              .join("");
+
+            bodyHtml = openTrips.length === 0
+              ? '<div class="empty-state" style="max-width:36rem;">' +
+                "<p>No open trips waiting for return right now. Start a dispatch first.</p>" +
+                '<a class="btn btn-primary btn-godown" href="dispatch.html">Go to dispatch</a>' +
+                "</div>"
+              : '<div class="stack-2">' +
+                '<label class="field-label">1. Select an open trip</label>' +
+                '<div class="agent-picker"><ul class="agent-picker-list">' + openListHtml + "</ul></div>" +
+                "</div>";
+          }
+
+          root.innerHTML =
+            '<div class="page-header">' +
+            "<div>" +
+            "<h1>Godown return</h1>" +
+            '<p class="page-subtitle">Record empties returned and full cylinders returned undelivered, then confirm with the agent&rsquo;s fingerprint.</p>' +
+            "</div>" +
+            '<div class="page-actions">' +
+            '<a class="btn btn-secondary" href="dispatch.html">New dispatch</a>' +
+            '<a class="btn btn-secondary" href="trips.html">All trips</a>' +
+            "</div>" +
+            "</div>" +
+            simBanner +
+            '<div class="step-trail">' + stepLabel + "</div>" +
+            bodyHtml;
+
+          bindEvents();
+        }
+
+        function bindEvents() {
+          var anotherBtn = document.getElementById("ret-another-btn");
+          if (anotherBtn) {
+            anotherBtn.addEventListener("click", function () {
+              completedTrip = null;
+              selectedTrip = null;
+              inReview = false;
+              emptyReturned = 0;
+              fullReturnedUndelivered = 0;
+              exceptionNote = "";
+              returnKey = makeKey();
+              loadAll();
+            });
+          }
+
+          document.querySelectorAll("[data-open-trip]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              var id = btn.getAttribute("data-open-trip");
+              selectedTrip = openTrips.find(function (t) { return String(t.id) === String(id); }) || null;
+              if (selectedTrip) {
+                emptyReturned = Number(selectedTrip.fullDispatched);
+                fullReturnedUndelivered = 0;
+                exceptionNote = "";
+                inReview = false;
+                returnKey = makeKey();
+              }
+              render();
+            });
+          });
+
+          var backTripsBtn = document.getElementById("ret-back-trips");
+          if (backTripsBtn) {
+            backTripsBtn.addEventListener("click", function () {
+              selectedTrip = null;
+              inReview = false;
+              render();
+            });
+          }
+
+          function syncLiveCalc() {
+            if (!selectedTrip) return;
+            emptyReturned = Math.max(0, Number(document.getElementById("ret-empty-input").value || 0));
+            fullReturnedUndelivered = Math.max(0, Number(document.getElementById("ret-full-input").value || 0));
+            var del = Number(selectedTrip.fullDispatched) - fullReturnedUndelivered;
+            var delEl = document.getElementById("ret-delivered-val");
+            if (delEl) delEl.textContent = String(del);
+            var excWrap = document.getElementById("ret-exception-wrap");
+            if (excWrap) {
+              if (emptyReturned !== del) {
+                excWrap.className = "stack-2";
+              } else {
+                excWrap.className = "is-hidden";
+              }
+            }
+            returnKey = makeKey();
+          }
+
+          var emptyInput = document.getElementById("ret-empty-input");
+          var fullInput = document.getElementById("ret-full-input");
+          if (emptyInput && fullInput) {
+            document.getElementById("ret-empty-minus").addEventListener("click", function () {
+              emptyInput.value = String(Math.max(0, Number(emptyInput.value || 0) - 1));
+              syncLiveCalc();
+            });
+            document.getElementById("ret-empty-plus").addEventListener("click", function () {
+              emptyInput.value = String(Math.max(0, Number(emptyInput.value || 0) + 1));
+              syncLiveCalc();
+            });
+            document.getElementById("ret-full-minus").addEventListener("click", function () {
+              fullInput.value = String(Math.max(0, Number(fullInput.value || 0) - 1));
+              syncLiveCalc();
+            });
+            document.getElementById("ret-full-plus").addEventListener("click", function () {
+              fullInput.value = String(Math.max(0, Number(fullInput.value || 0) + 1));
+              syncLiveCalc();
+            });
+            emptyInput.addEventListener("input", syncLiveCalc);
+            fullInput.addEventListener("input", syncLiveCalc);
+          }
+
+          var noteInput = document.getElementById("ret-exception-note");
+          if (noteInput) {
+            noteInput.addEventListener("input", function () {
+              exceptionNote = noteInput.value;
+              returnKey = makeKey();
+            });
+          }
+
+          var reviewBtn = document.getElementById("ret-review-btn");
+          if (reviewBtn && selectedTrip) {
+            reviewBtn.addEventListener("click", function () {
+              var errBox = document.getElementById("ret-step2-error");
+              var errText = document.getElementById("ret-step2-error-text");
+              errBox.classList.add("is-hidden");
+
+              emptyReturned = Number(document.getElementById("ret-empty-input").value);
+              fullReturnedUndelivered = Number(document.getElementById("ret-full-input").value);
+              exceptionNote = (document.getElementById("ret-exception-note") || {}).value ? document.getElementById("ret-exception-note").value.trim() : "";
+
+              if (!Number.isInteger(emptyReturned) || emptyReturned < 0 || !Number.isInteger(fullReturnedUndelivered) || fullReturnedUndelivered < 0) {
+                errText.textContent = "Quantities must be 0 or greater.";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+              if (fullReturnedUndelivered > Number(selectedTrip.fullDispatched)) {
+                errText.textContent = "Full returned undelivered cannot exceed dispatched (" + selectedTrip.fullDispatched + ").";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+              var del = Number(selectedTrip.fullDispatched) - fullReturnedUndelivered;
+              if (emptyReturned !== del && exceptionNote.length < 3) {
+                errText.textContent = "Empties returned (" + emptyReturned + ") differ from delivered (" + del + "). Enter a short note first.";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+              inReview = true;
+              render();
+            });
+          }
+
+          var editBtn = document.getElementById("ret-edit-btn");
+          if (editBtn) {
+            editBtn.addEventListener("click", function () {
+              inReview = false;
+              render();
+            });
+          }
+
+          var recheckBtn = document.getElementById("ret-recheck-scanner");
+          if (recheckBtn) {
+            recheckBtn.addEventListener("click", loadAll);
+          }
+
+          function submitReturn(extra) {
+            if (busy || !selectedTrip) return;
+            var errEl = document.getElementById("ret-confirm-error");
+            var errText = document.getElementById("ret-confirm-error-text");
+            errEl.classList.add("is-hidden");
+
+            var payload = Object.assign({
+              emptyReturned: emptyReturned,
+              fullReturnedUndelivered: fullReturnedUndelivered,
+              returnExceptionNote: exceptionNote,
+              idempotencyKey: returnKey
+            }, extra || {});
+
+            busy = true;
+            window.HPG_API.confirmReturn(selectedTrip.id, payload, shell.context.effectiveUser).then(function (res) {
+              busy = false;
+              if (!res.ok) {
+                errText.textContent = res.error || "Not confirmed. Nothing was saved.";
+                errEl.classList.remove("is-hidden");
+                return;
+              }
+              completedTrip = res.data.trip;
+              inReview = false;
+              ui.showToast("Return confirmed.", false);
+              render();
+            });
+          }
+
+          var scanMatch = document.getElementById("ret-scan-match");
+          if (scanMatch && selectedTrip) {
+            scanMatch.addEventListener("click", function () {
+              submitReturn({ scannedEmployeeId: selectedTrip.deliveryAgentCode, outcome: "success" });
+            });
+          }
+
+          var scanWrong = document.getElementById("ret-scan-wrong");
+          if (scanWrong && selectedTrip) {
+            scanWrong.addEventListener("click", function () {
+              var wrong = allAgents.find(function (a) { return String(a.id) !== String(selectedTrip.deliveryAgentId); });
+              submitReturn({ scannedEmployeeId: wrong ? wrong.employeeCode : "EMP-999", outcome: "success" });
+            });
+          }
+
+          var scanFail = document.getElementById("ret-scan-fail");
+          if (scanFail && selectedTrip) {
+            scanFail.addEventListener("click", function () {
+              submitReturn({ scannedEmployeeId: selectedTrip.deliveryAgentCode, outcome: "not_matched" });
+            });
+          }
+
+          var scanConn = document.getElementById("ret-scan-conn");
+          if (scanConn && selectedTrip) {
+            scanConn.addEventListener("click", function () {
+              submitReturn({ scannedEmployeeId: selectedTrip.deliveryAgentCode, outcome: "no_connection" });
+            });
+          }
+
+          var manualBtn = document.getElementById("ret-manual-confirm");
+          if (manualBtn && selectedTrip) {
+            manualBtn.addEventListener("click", function () {
+              var reason = document.getElementById("ret-manual-reason").value.trim();
+              submitReturn({ manualConfirm: true, manualReason: reason });
+            });
+          }
+        }
+
+        loadAll();
+      });
+    })();
+  </script>
+</body>
+</html>
