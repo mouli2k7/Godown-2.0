@@ -3,6 +3,7 @@
 > **Source:** [README.md Section 3](../README.md#3-roles-and-permissions), Phase 1 least-privilege baseline, and Phase 0 owner answers.  
 > **Rule:** Original wording is preserved beside updated decisions. Items marked **Proposed (pending confirmation)** require explicit owner confirmation before implementation in Phase 2 / Phase 3.  
 > **Security note (Core Principle 5):** In server mode (`http://localhost`), Express enforces every API route and page route on the backend (`401` when unauthenticated, `403` when unauthorized). In `file://` prototype mode, UI blocking is demonstration-only.
+> **Phase 3 update:** Stock ledger model approved in [docs/inventory-model.md](inventory-model.md) and enforced on server and UI. Pending owner confirmation items remain clearly marked **Proposed (pending confirmation)**.
 
 ---
 
@@ -62,3 +63,15 @@
 | `POST /api/attendance/manual` (scanner failure entry) | Yes (approved) | Yes (`pending`) | `403` | `403` | `403` | `403` | `401` |
 | `POST /api/attendance/:id/checkout`, `POST /api/attendance/:id/approve`, `POST /api/attendance/:id/reject` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
 | `GET /pages/audit-log.html`, `GET /api/audit-log` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+
+---
+
+## 5. Phase 3 Server & Page Access Enforcement (Cylinder Stock Ledger, Proposed Defaults)
+
+| Route / Endpoint | Admin | Godown Manager *(Proposed)* | Godown Staff | Office Staff | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|---|
+| `GET /pages/stock.html`, `GET /pages/stock-ledger.html`, `GET /pages/stock-count.html` | Yes | Yes | Yes *(view-only)* | `403` | `403` | `403` | `401` |
+| `GET /api/stock/balances`, `GET /api/stock/ledger`, `GET /api/stock/counts`, `GET /api/stock/discrepancy-breakdown` | Yes | Yes | Yes *(view-only)* | `403` | `403` | `403` | `401` |
+| `POST /api/stock/movements` (operational receipts, plant refills, agent dispatches/returns, `damaged_marked`, `missing_disputed`) | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/stock/movements` (`opening_stock` at go-live and `approved_adjustment` for discrepancies) | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/stock/counts` (start/end-of-day physical counts) | Yes | Yes | `403` | `403` | `403` | `403` | `401` |

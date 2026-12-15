@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stock balances — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .transit-strip {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      border-bottom: 1px solid var(--rule);
+      background-color: var(--paper-tint);
+    }
+
+    @media (min-width: 640px) {
+      .transit-strip {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .transit-item:not(:last-child) {
+        border-right: 1px solid var(--rule);
+      }
+    }
+
+    .transit-item {
+      padding: var(--space-3) var(--space-4);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-3);
+      border-top: 1px solid var(--rule);
+    }
+
+    @media (min-width: 640px) {
+      .transit-item {
+        border-top: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      window.HPG_UI.initShell({
+        pageKey: "stock",
+        pageTitle: "Stock balances"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var canManage = role === "admin" || role === "godown_manager";
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Stock balances</h1>" +
+          '<p class="page-subtitle">Balances are calculated directly from confirmed ledger entries and cannot be typed over.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-primary" href="stock-ledger.html">' + (canManage ? "Open ledger and add movement" : "View stock ledger") + "</a>" +
+          '<a class="btn btn-secondary" href="stock-count.html">' + (canManage ? "Record physical count" : "View physical counts") + "</a>" +
+          "</div>" +
+          "</div>" +
+          '<div id="stock-content"></div>';
+
+        var container = document.getElementById("stock-content");
+
+        function loadBalances() {
+          window.HPG_API.getStockBalances().then(function (res) {
+            if (!res.ok) {
+              container.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning +
+                "<span>" + esc(res.error || "Could not load stock balances.") + "</span>" +
+                "</div></div>";
+              return;
+            }
+
+            var b = res.data.balances || {};
+            var today = res.data.todaySummary || {};
+
+            var emptyNotice = "";
+            if ((b.totalTracked || 0) === 0) {
+              emptyNotice =
+                '<section class="section">' +
+                '<div class="alert alert-info">' +
+                '<div class="alert-body">' +
+                ui.ICONS.info +
+                "<div>" +
+                "<strong>No stock entries recorded yet.</strong> " +
+                (role === "admin"
+                  ? 'Go to <a href="stock-ledger.html">Stock ledger</a> and record the one-time Go-live Opening Stock entry after counting physical cylinders.'
+                  : "Ask the administrator to record the one-time Go-live Opening Stock entry in the stock ledger.") +
+                "</div>" +
+                "</div>" +
+                "</div>" +
+                "</section>";
+            }
+
+            var damagedAlertClass = (b.damaged || 0) > 0 ? " tally-figure-alert" : "";
+            var missingAlertClass = (b.missing_disputed || 0) > 0 ? " tally-figure-alert" : "";
+
+            container.innerHTML =
+              emptyNotice +
+              '<section class="section" aria-labelledby="godown-tally-heading">' +
+              '<div class="section-header">' +
+              '<h2 id="godown-tally-heading">Godown stock by category</h2>' +
+              "<p>Full, empty, damaged, and missing or disputed quantities kept separate everywhere.</p>" +
+              "</div>" +
+              '<div class="tally">' +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tally-figure-full tabular-nums">' + Number(b.full || 0) + "</div>" +
+              '<div class="tally-label">' + ui.renderCylinderChip("full", "Full cylinders") + "</div>" +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums">' + Number(b.empty || 0) + "</div>" +
+              '<div class="tally-label">' + ui.renderCylinderChip("empty", "Empty cylinders") + "</div>" +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums' + damagedAlertClass + '">' +
+              ((b.damaged || 0) > 0 ? ui.ICONS.warning : "") +
+              Number(b.damaged || 0) +
+              "</div>" +
+              '<div class="tally-label">' + ui.renderCylinderChip("damaged", "Damaged cylinders") + "</div>" +
+              "</div>" +
+              '<div class="tally-item">' +
+              '<div class="tally-figure tabular-nums' + missingAlertClass + '">' +
+              ((b.missing_disputed || 0) > 0 ? ui.ICONS.warning : "") +
+              Number(b.missing_disputed || 0) +
+              "</div>" +
+              '<div class="tally-label">' + ui.renderCylinderChip("missing_disputed", "Missing or disputed") + "</div>" +
+              "</div>" +
+              "</div>" +
+              '<div class="transit-strip" aria-label="In-transit and total tracked cylinders">' +
+              '<div class="transit-item">' +
+              '<span class="type-table muted">Out with delivery agents</span>' +
+              '<strong class="type-subheading tabular-nums">' + Number(b.with_agents || 0) + "</strong>" +
+              "</div>" +
+              '<div class="transit-item">' +
+              '<span class="type-table muted">At filling plant</span>' +
+              '<strong class="type-subheading tabular-nums">' + Number(b.at_filling_plant || 0) + "</strong>" +
+              "</div>" +
+              '<div class="transit-item">' +
+              '<span class="type-table muted">Total tracked cylinders</span>' +
+              '<strong class="type-subheading tabular-nums">' + Number(b.totalTracked || 0) + "</strong>" +
+              "</div>" +
+              "</div>" +
+              "</section>" +
+              '<section class="section" aria-labelledby="today-stock-heading">' +
+              '<div class="section-header">' +
+              '<h2 id="today-stock-heading">Movements today (' + esc(today.date || "IST") + ")</h2>" +
+              "<p>Derived from confirmed ledger entries recorded for today in Indian Standard Time.</p>" +
+              "</div>" +
+              '<div class="ledger-wrap">' +
+              '<table class="ledger ledger-responsive">' +
+              "<thead><tr>" +
+              '<th scope="col">Activity</th>' +
+              '<th scope="col" class="num">Cylinders</th>' +
+              '<th scope="col">Category impact</th>' +
+              "</tr></thead>" +
+              "<tbody>" +
+              '<tr><td>Full received from plant / refill</td><td data-label="Cylinders" class="num tabular-nums">' + Number(today.plantFullReceived || 0) + '</td><td data-label="Category impact">Increases Full</td></tr>' +
+              '<tr><td>Empties sent to filling plant</td><td data-label="Cylinders" class="num tabular-nums">' + Number(today.sentToPlant || 0) + '</td><td data-label="Category impact">Empty / Damaged to At filling plant</td></tr>' +
+              '<tr><td>Full dispatched to agents</td><td data-label="Cylinders" class="num tabular-nums">' + Number(today.dispatched || 0) + '</td><td data-label="Category impact">Full to With agents</td></tr>' +
+              '<tr><td>Full returned undelivered</td><td data-label="Cylinders" class="num tabular-nums">' + Number(today.returnedUndelivered || 0) + '</td><td data-label="Category impact">With agents to Full</td></tr>' +
+              '<tr><td>Empties returned by agents</td><td data-label="Cylinders" class="num tabular-nums">' + Number(today.emptiesReturned || 0) + '</td><td data-label="Category impact">With agents to Empty</td></tr>' +
+              '<tr><td>Classified damaged or missing</td><td data-label="Cylinders" class="num tabular-nums">' + Number((today.damagedMarked || 0) + (today.missingMarked || 0)) + '</td><td data-label="Category impact">Moved to Damaged or Missing/Disputed</td></tr>' +
+              "</tbody>" +
+              "</table>" +
+              "</div>" +
+              "</section>";
+          });
+        }
+
+        loadBalances();
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stock ledger — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .ledger-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-6);
+      align-items: start;
+    }
+
+    @media (min-width: 1024px) {
+      .ledger-layout.has-form {
+        grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.95fr);
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var CATEGORY_LABELS = {
+        full: "Full cylinders",
+        empty: "Empty cylinders",
+        damaged: "Damaged cylinders",
+        missing_disputed: "Missing or disputed",
+        at_filling_plant: "At filling plant",
+        with_agents: "Out with delivery agents"
+      };
+
+      var MOVEMENT_CONFIG = {
+        plant_full_receipt: {
+          label: "New full receipt from plant",
+          fromOptions: [null],
+          toOptions: ["full"],
+          requiresEmployee: false,
+          requiresReason: false
+        },
+        plant_empty_out: {
+          label: "Sent to filling plant",
+          fromOptions: ["empty", "damaged"],
+          toOptions: ["at_filling_plant"],
+          requiresEmployee: false,
+          requiresReason: false
+        },
+        plant_refill_return: {
+          label: "Returned from refilling",
+          fromOptions: ["at_filling_plant"],
+          toOptions: ["full", "damaged", "empty"],
+          requiresEmployee: false,
+          requiresReason: false
+        },
+        dispatch_out: {
+          label: "Dispatched to delivery agent",
+          fromOptions: ["full"],
+          toOptions: ["with_agents"],
+          requiresEmployee: true,
+          requiresReason: false
+        },
+        return_full_undelivered: {
+          label: "Full returned undelivered",
+          fromOptions: ["with_agents"],
+          toOptions: ["full"],
+          requiresEmployee: true,
+          requiresReason: false
+        },
+        return_empty: {
+          label: "Empty returned by agent",
+          fromOptions: ["with_agents"],
+          toOptions: ["empty"],
+          requiresEmployee: true,
+          requiresReason: false
+        },
+        damaged_marked: {
+          label: "Classified as damaged",
+          fromOptions: ["full", "empty", "with_agents", "at_filling_plant"],
+          toOptions: ["damaged"],
+          requiresEmployee: false,
+          requiresReason: true
+        },
+        missing_disputed: {
+          label: "Classified as missing or disputed",
+          fromOptions: ["full", "empty", "with_agents", "at_filling_plant", "damaged"],
+          toOptions: ["missing_disputed"],
+          requiresEmployee: false,
+          requiresReason: true
+        },
+        opening_stock: {
+          label: "Opening stock (Go-live, Admin only)",
+          adminOnly: true,
+          fromOptions: [null],
+          toOptions: ["full", "empty", "damaged", "missing_disputed", "at_filling_plant", "with_agents"],
+          requiresEmployee: false,
+          requiresReason: true
+        },
+        approved_adjustment: {
+          label: "Approved adjustment (Admin only)",
+          adminOnly: true,
+          fromOptions: [null, "full", "empty", "damaged", "missing_disputed", "at_filling_plant", "with_agents"],
+          toOptions: [null, "full", "empty", "damaged", "missing_disputed", "at_filling_plant", "with_agents"],
+          requiresEmployee: false,
+          requiresReason: true
+        }
+      };
+
+      function createIdempotencyKey() {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+          return "mov-" + window.crypto.randomUUID();
+        }
+        return "mov-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "stock-ledger",
+        pageTitle: "Stock ledger"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var isAdmin = role === "admin";
+        var canManage = role === "admin" || role === "godown_manager";
+
+        var currentBalances = {};
+        var currentEmployees = [];
+        var activeIdempotencyKey = createIdempotencyKey();
+        var isSubmitting = false;
+
+        var viewNotice = !canManage
+          ? '<div class="alert alert-info" style="margin-bottom: var(--space-5);">' +
+            '<div class="alert-body">' +
+            ui.ICONS.info +
+            "<span>View-only access. Only the godown manager or administrator can add cylinder movements.</span>" +
+            "</div>" +
+            "</div>"
+          : "";
+
+        var movementTypeOptionsHtml = Object.keys(MOVEMENT_CONFIG)
+          .filter(function (key) {
+            return isAdmin || !MOVEMENT_CONFIG[key].adminOnly;
+          })
+          .map(function (key) {
+            return '<option value="' + key + '">' + esc(MOVEMENT_CONFIG[key].label) + "</option>";
+          })
+          .join("");
+
+        var formHtml = canManage
+          ? '<aside class="panel stack-4" aria-labelledby="add-movement-heading">' +
+            '<div>' +
+            '<h2 id="add-movement-heading">Add movement</h2>' +
+            '<p class="type-caption">Append-only entry. Past entries cannot be edited or deleted.</p>' +
+            "</div>" +
+            '<form id="movement-form" class="form-stack" novalidate>' +
+            '<div id="movement-form-error" class="alert alert-error is-hidden" role="alert" aria-live="polite">' +
+            '<div class="alert-body">' + ui.ICONS.warning + '<span id="movement-form-error-text"></span></div>' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="mov-type">Movement type</label>' +
+            '<select id="mov-type" class="field-control">' + movementTypeOptionsHtml + "</select>" +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="mov-from">Decreases (from category)</label>' +
+            '<select id="mov-from" class="field-control"></select>' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="mov-to">Increases (to category)</label>' +
+            '<select id="mov-to" class="field-control"></select>' +
+            "</div>" +
+            '<div id="mov-flow-preview" class="type-caption" aria-live="polite"></div>' +
+            '<div class="field">' +
+            '<label class="field-label" for="mov-qty">Quantity</label>' +
+            '<input id="mov-qty" class="field-control tabular-nums" type="number" min="1" step="1" required placeholder="e.g. 10">' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" id="mov-emp-label" for="mov-emp">Related employee (optional)</label>' +
+            '<select id="mov-emp" class="field-control"><option value="">None</option></select>' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" id="mov-notes-label" for="mov-notes">Reason or notes (optional)</label>' +
+            '<input id="mov-notes" class="field-control" type="text" maxlength="200" placeholder="Short explanation">' +
+            "</div>" +
+            '<button type="submit" id="mov-submit-btn" class="btn btn-primary">Save movement</button>' +
+            "</form>" +
+            "</aside>"
+          : "";
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Stock ledger</h1>" +
+          '<p class="page-subtitle">Append-only record of every cylinder movement. Refills move cylinders from empty to plant to full without double-counting.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-secondary" href="stock.html">Stock balances</a>' +
+          '<a class="btn btn-secondary" href="stock-count.html">Physical count</a>' +
+          "</div>" +
+          "</div>" +
+          viewNotice +
+          '<div class="ledger-layout' + (canManage ? " has-form" : "") + '">' +
+          '<section class="stack-4" aria-labelledby="ledger-table-heading">' +
+          '<div class="filter-bar">' +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-search">Search</label>' +
+          '<input id="filter-search" class="field-control" type="search" placeholder="ID, employee, or note">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-type">Movement type</label>' +
+          '<select id="filter-type" class="field-control">' +
+          '<option value="all">All movements</option>' +
+          Object.keys(MOVEMENT_CONFIG)
+            .map(function (k) { return '<option value="' + k + '">' + esc(MOVEMENT_CONFIG[k].label) + "</option>"; })
+            .join("") +
+          "</select>" +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-status">Category</label>' +
+          '<select id="filter-status" class="field-control">' +
+          '<option value="all">All categories</option>' +
+          Object.keys(CATEGORY_LABELS)
+            .map(function (k) { return '<option value="' + k + '">' + esc(CATEGORY_LABELS[k]) + "</option>"; })
+            .join("") +
+          "</select>" +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-emp">Employee</label>' +
+          '<select id="filter-emp" class="field-control"><option value="all">All employees</option></select>' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-date-from">From date (IST)</label>' +
+          '<input id="filter-date-from" class="field-control" type="date">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="filter-date-to">To date (IST)</label>' +
+          '<input id="filter-date-to" class="field-control" type="date">' +
+          "</div>" +
+          "</div>" +
+          '<div id="ledger-table-wrap" class="ledger-wrap"></div>' +
+          "</section>" +
+          formHtml +
+          "</div>";
+
+        var filterSearch = document.getElementById("filter-search");
+        var filterType = document.getElementById("filter-type");
+        var filterStatus = document.getElementById("filter-status");
+        var filterEmp = document.getElementById("filter-emp");
+        var filterFrom = document.getElementById("filter-date-from");
+        var filterTo = document.getElementById("filter-date-to");
+        var tableWrap = document.getElementById("ledger-table-wrap");
+
+        function renderEmployeeOptions() {
+          var prevFilter = filterEmp.value;
+          filterEmp.innerHTML =
+            '<option value="all">All employees</option>' +
+            currentEmployees
+              .map(function (e) {
+                return '<option value="' + esc(e.employeeCode) + '">' + esc(e.name + " (" + e.employeeCode + ")") + "</option>";
+              })
+              .join("");
+          if (prevFilter) filterEmp.value = prevFilter;
+
+          var movEmp = document.getElementById("mov-emp");
+          if (movEmp) {
+            var typeVal = document.getElementById("mov-type").value;
+            var cfg = MOVEMENT_CONFIG[typeVal];
+            var list = cfg && cfg.requiresEmployee
+              ? currentEmployees.filter(function (e) { return e.role === "delivery"; })
+              : currentEmployees;
+            var prevVal = movEmp.value;
+            movEmp.innerHTML =
+              '<option value="">' + (cfg && cfg.requiresEmployee ? "Select delivery agent" : "None (optional)") + "</option>" +
+              list
+                .map(function (e) {
+                  return '<option value="' + esc(e.employeeCode) + '">' + esc(e.name + " (" + e.employeeCode + ")") + "</option>";
+                })
+                .join("");
+            if (prevVal) movEmp.value = prevVal;
+          }
+        }
+
+        function syncFormFields() {
+          var typeEl = document.getElementById("mov-type");
+          if (!typeEl) return;
+          var cfg = MOVEMENT_CONFIG[typeEl.value];
+          var fromEl = document.getElementById("mov-from");
+          var toEl = document.getElementById("mov-to");
+          var empLabel = document.getElementById("mov-emp-label");
+          var notesLabel = document.getElementById("mov-notes-label");
+          var preview = document.getElementById("mov-flow-preview");
+
+          fromEl.innerHTML = cfg.fromOptions
+            .map(function (opt) {
+              var val = opt === null ? "none" : opt;
+              var label = opt === null ? "External / initial (none)" : CATEGORY_LABELS[opt];
+              return '<option value="' + val + '">' + esc(label) + "</option>";
+            })
+            .join("");
+          fromEl.disabled = cfg.fromOptions.length === 1;
+
+          toEl.innerHTML = cfg.toOptions
+            .map(function (opt) {
+              var val = opt === null ? "none" : opt;
+              var label = opt === null ? "External write-off (none)" : CATEGORY_LABELS[opt];
+              return '<option value="' + val + '">' + esc(label) + "</option>";
+            })
+            .join("");
+          toEl.disabled = cfg.toOptions.length === 1;
+
+          empLabel.textContent = cfg.requiresEmployee
+            ? "Delivery agent"
+            : "Related employee (optional)";
+          notesLabel.textContent = cfg.requiresReason
+            ? "Reason or notes"
+            : "Notes (optional)";
+
+          renderEmployeeOptions();
+          updateFlowPreview();
+          if (preview) preview.style.color = "var(--ink-muted)";
+        }
+
+        function updateFlowPreview() {
+          var fromEl = document.getElementById("mov-from");
+          var toEl = document.getElementById("mov-to");
+          var preview = document.getElementById("mov-flow-preview");
+          if (!fromEl || !toEl || !preview) return;
+          var fromVal = fromEl.value === "none" ? null : fromEl.value;
+          var toVal = toEl.value === "none" ? null : toEl.value;
+          var parts = [];
+          if (fromVal) {
+            parts.push("Decreases " + CATEGORY_LABELS[fromVal] + " (available: " + Number(currentBalances[fromVal] || 0) + ")");
+          }
+          if (toVal) {
+            parts.push("Increases " + CATEGORY_LABELS[toVal] + " (current: " + Number(currentBalances[toVal] || 0) + ")");
+          }
+          preview.textContent = parts.join(" · ");
+        }
+
+        function loadLedger() {
+          window.HPG_API.getStockLedger({
+            search: filterSearch.value.trim(),
+            movementType: filterType.value,
+            cylinderStatus: filterStatus.value,
+            employeeId: filterEmp.value,
+            dateFrom: filterFrom.value,
+            dateTo: filterTo.value
+          }).then(function (res) {
+            if (!res.ok) {
+              tableWrap.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning +
+                "<span>" + esc(res.error || "Could not load stock ledger.") + "</span>" +
+                "</div></div>";
+              return;
+            }
+
+            currentBalances = res.data.balances || {};
+            currentEmployees = res.data.employees || [];
+            renderEmployeeOptions();
+            updateFlowPreview();
+
+            var entries = res.data.entries || [];
+            if (entries.length === 0) {
+              tableWrap.innerHTML =
+                '<div class="empty-state">' +
+                "<p>No ledger movements match the current filters.</p>" +
+                '<button type="button" id="clear-ledger-filters" class="btn btn-secondary">Clear filters</button>' +
+                "</div>";
+              document.getElementById("clear-ledger-filters").addEventListener("click", function () {
+                filterSearch.value = "";
+                filterType.value = "all";
+                filterStatus.value = "all";
+                filterEmp.value = "all";
+                filterFrom.value = "";
+                filterTo.value = "";
+                loadLedger();
+              });
+              return;
+            }
+
+            var rowsHtml = entries
+              .map(function (entry) {
+                var fromHtml = entry.fromCategory ? ui.renderCylinderChip(entry.fromCategory) : '<span class="muted">External</span>';
+                var toHtml = entry.toCategory ? ui.renderCylinderChip(entry.toCategory) : '<span class="muted">Write-off</span>';
+                var empText = entry.relatedEmployeeName
+                  ? esc(entry.relatedEmployeeName) + ' <span class="type-caption">(' + esc(entry.relatedEmployeeCode || "") + ")</span>"
+                  : '<span class="muted">—</span>';
+                var statusBadge =
+                  entry.confirmationStatus === "confirmed"
+                    ? '<span class="badge badge-confirmed">' + ui.ICONS.check + "Confirmed</span>"
+                    : '<span class="badge badge-pending">' + esc(entry.confirmationStatus) + "</span>";
+
+                return (
+                  "<tr>" +
+                  "<td><strong>" + esc(entry.transactionId) + "</strong></td>" +
+                  '<td data-label="Date and time" class="tabular-nums">' + esc(ui.formatIstTimestamp(entry.occurredAt)) + "</td>" +
+                  '<td data-label="Movement">' + esc(entry.movementLabel) + (entry.notes ? '<div class="type-caption">' + esc(entry.notes) + "</div>" : "") + "</td>" +
+                  '<td data-label="Category change">' + fromHtml + " &rarr; " + toHtml + "</td>" +
+                  '<td data-label="Quantity" class="num tabular-nums"><strong>' + Number(entry.quantity) + "</strong></td>" +
+                  '<td data-label="Employee">' + empText + (entry.relatedTripId ? '<div class="type-caption">Trip ' + esc(entry.relatedTripId) + "</div>" : "") + "</td>" +
+                  '<td data-label="Status">' + statusBadge + "</td>" +
+                  '<td data-label="Recorded by">' + esc(entry.recordedByName) + (entry.auditRef ? '<div class="type-caption">' + esc(entry.auditRef) + "</div>" : "") + "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            tableWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              '<caption id="ledger-table-heading" class="ledger-caption">Cylinder stock ledger entries (' + entries.length + ")</caption>" +
+              "<thead>" +
+              "<tr>" +
+              '<th scope="col">ID</th>' +
+              '<th scope="col">Date and time</th>' +
+              '<th scope="col">Movement</th>' +
+              '<th scope="col">From / To</th>' +
+              '<th scope="col" class="num">Qty</th>' +
+              '<th scope="col">Related employee</th>' +
+              '<th scope="col">Confirmation</th>' +
+              '<th scope="col">Recorded by</th>' +
+              "</tr>" +
+              "</thead>" +
+              "<tbody>" +
+              rowsHtml +
+              "</tbody>" +
+              "</table>";
+          });
+        }
+
+        [filterSearch, filterType, filterStatus, filterEmp, filterFrom, filterTo].forEach(function (el) {
+          el.addEventListener("input", loadLedger);
+          el.addEventListener("change", loadLedger);
+        });
+
+        if (canManage) {
+          var form = document.getElementById("movement-form");
+          var errBox = document.getElementById("movement-form-error");
+          var errText = document.getElementById("movement-form-error-text");
+          var submitBtn = document.getElementById("mov-submit-btn");
+          var movType = document.getElementById("mov-type");
+          var movFrom = document.getElementById("mov-from");
+          var movTo = document.getElementById("mov-to");
+
+          syncFormFields();
+
+          movType.addEventListener("change", function () {
+            activeIdempotencyKey = createIdempotencyKey();
+            errBox.classList.add("is-hidden");
+            syncFormFields();
+          });
+
+          [movFrom, movTo, document.getElementById("mov-qty"), document.getElementById("mov-emp"), document.getElementById("mov-notes")].forEach(function (el) {
+            el.addEventListener("input", function () {
+              activeIdempotencyKey = createIdempotencyKey();
+              updateFlowPreview();
+            });
+            el.addEventListener("change", function () {
+              activeIdempotencyKey = createIdempotencyKey();
+              updateFlowPreview();
+            });
+          });
+
+          form.addEventListener("submit", function (event) {
+            event.preventDefault();
+            if (isSubmitting) return;
+
+            errBox.classList.add("is-hidden");
+            var payload = {
+              movementType: movType.value,
+              fromCategory: movFrom.value === "none" ? null : movFrom.value,
+              toCategory: movTo.value === "none" ? null : movTo.value,
+              quantity: Number(document.getElementById("mov-qty").value),
+              relatedEmployeeId: document.getElementById("mov-emp").value || null,
+              notes: document.getElementById("mov-notes").value.trim(),
+              idempotencyKey: activeIdempotencyKey
+            };
+
+            isSubmitting = true;
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Saving...";
+
+            window.HPG_API.createStockMovement(payload, shell.context.effectiveUser).then(function (res) {
+              isSubmitting = false;
+              submitBtn.disabled = false;
+              submitBtn.textContent = "Save movement";
+
+              if (!res.ok) {
+                errText.textContent = res.error || "Could not save movement.";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+
+              activeIdempotencyKey = createIdempotencyKey();
+              document.getElementById("mov-qty").value = "";
+              document.getElementById("mov-notes").value = "";
+              ui.showToast(res.data && res.data.duplicate ? "Duplicate submit ignored; movement already recorded." : "Movement recorded in stock ledger.", false);
+              loadLedger();
+            });
+          });
+        }
+
+        loadLedger();
+      });
+    })();
+  </script>
+</body>
+</html>

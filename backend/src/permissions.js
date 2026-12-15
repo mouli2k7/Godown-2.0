@@ -22,6 +22,11 @@ const ROLE_MODULES = {
     {
       title: "Cylinder stock ledger",
       phase: "Phase 3",
+      href: "stock.html",
+      actionLabel: "Open stock",
+      secondaryHref: "stock-ledger.html",
+      secondaryLabel: "Open ledger",
+      status: "Ready",
       desc: "Track full, empty, damaged, and missing cylinders with balances derived strictly from ledger entries."
     },
     {
@@ -62,7 +67,12 @@ const ROLE_MODULES = {
     {
       title: "Cylinder stock movements",
       phase: "Phase 3",
-      desc: "View relevant cylinder movements and balances at the godown without directly editing confirmed entries."
+      href: "stock.html",
+      actionLabel: "Open stock",
+      secondaryHref: "stock-ledger.html",
+      secondaryLabel: "Open ledger",
+      status: "Ready",
+      desc: "View cylinder balances, ledger movements, and physical counts at the godown (view-only)."
     },
     {
       title: "Dispatch and return confirmation",
@@ -87,7 +97,12 @@ const ROLE_MODULES = {
     {
       title: "Cylinder stock ledger and physical counts",
       phase: "Phase 3",
-      desc: "Manage stock movements, record start/end-of-day physical counts, and classify damaged or missing cylinders."
+      href: "stock.html",
+      actionLabel: "Open stock",
+      secondaryHref: "stock-count.html",
+      secondaryLabel: "Physical count",
+      status: "Ready",
+      desc: "Record stock movements, classify damaged or missing cylinders, and take start/end-of-day physical counts."
     },
     {
       title: "Dispatch and return confirmation",

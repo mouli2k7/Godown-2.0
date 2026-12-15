@@ -69,6 +69,10 @@
           {
             title: "Cylinder stock ledger",
             phase: "Phase 3",
+            href: "stock.html",
+            actionLabel: "Open stock",
+            secondaryHref: "stock-ledger.html",
+            secondaryLabel: "Open ledger",
             desc: "Track full, empty, damaged, and missing cylinders with balances derived strictly from ledger entries."
           },
           {
@@ -103,7 +107,11 @@
           {
             title: "Cylinder stock movements",
             phase: "Phase 3",
-            desc: "View relevant cylinder movements and balances at the godown without directly editing confirmed entries."
+            href: "stock.html",
+            actionLabel: "Open stock",
+            secondaryHref: "stock-ledger.html",
+            secondaryLabel: "Open ledger",
+            desc: "View cylinder balances, ledger movements, and physical counts at the godown (view-only)."
           },
           {
             title: "Dispatch and return confirmation",
@@ -114,6 +122,24 @@
             title: "Correction requests",
             phase: "Phase 5",
             desc: "Submit correction requests with a reason when a confirmed record needs administrator review."
+          }
+        ],
+        godown_manager: [
+          {
+            title: "My attendance",
+            phase: "Phase 2",
+            href: "attendance.html",
+            actionLabel: "Open my attendance",
+            desc: "View your own check-in, check-out, and working hours."
+          },
+          {
+            title: "Cylinder stock ledger and physical counts",
+            phase: "Phase 3",
+            href: "stock.html",
+            actionLabel: "Open stock",
+            secondaryHref: "stock-count.html",
+            secondaryLabel: "Physical count",
+            desc: "Record stock movements, classify damaged or missing cylinders, and take start/end-of-day physical counts."
           }
         ],
         delivery: [
@@ -203,12 +229,19 @@
                 ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + esc(mod.phase) + "</span>"
                 : '<span class="badge badge-pending">' + esc(mod.phase) + "</span>";
 
+              var secondaryLink = "";
+              if (mod.secondaryHref && mod.secondaryLabel) {
+                secondaryLink = '<a class="btn btn-secondary" href="' + esc(mod.secondaryHref) + '">' + esc(mod.secondaryLabel) + "</a>";
+              } else if (role === "admin" || role === "office") {
+                secondaryLink = '<a class="btn btn-secondary" href="attendance-kiosk.html">Attendance kiosk</a>';
+              } else {
+                secondaryLink = '<a class="btn btn-secondary" href="staff-profile.html">My profile</a>';
+              }
+
               var footerBlock = isReady
                 ? '<div class="cluster">' +
                   '<a class="btn btn-primary" href="' + esc(mod.href) + '">' + esc(mod.actionLabel || "Open") + "</a>" +
-                  (role === "admin" || role === "office"
-                    ? '<a class="btn btn-secondary" href="attendance-kiosk.html">Attendance kiosk</a>'
-                    : '<a class="btn btn-secondary" href="staff-profile.html">My profile</a>') +
+                  secondaryLink +
                   "</div>"
                 : '<div class="empty-state" style="padding: var(--space-4);">' +
                   '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="var(--ink-muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +

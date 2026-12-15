@@ -1,6 +1,6 @@
 # Cylinder Stock Inventory Model (Phase 3)
 
-> **Status:** Drafted for owner review before Phase 3 implementation (**STEP 1**).  
+> **Status:** Approved and implemented in **Phase 3** ([004_phase3_stock_ledger.sql](../database/migrations/004_phase3_stock_ledger.sql), [stockService.js](../backend/src/services/stockService.js)).  
 > **Sources:** [README.md](../README.md) (Phase 3 & Core Principles), [DESIGN.md](../DESIGN.md) (Stock screens & cylinder states), [docs/workflows.md](workflows.md) (Phase 0 owner answers), and [docs/data-model.md](data-model.md).  
 > **Core Principle 2:** Stock balances are always calculated from the append-only movement ledger, never stored as editable totals or overwritten directly.
 

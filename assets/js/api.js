@@ -10,6 +10,8 @@
     auditLog: "hpg_audit_log",
     fingers: "hpg_fingers",
     attendance: "hpg_attendance",
+    stockLedger: "hpg_stock_ledger",
+    physicalCounts: "hpg_physical_counts",
     session: "hpg_session",
     roleOverride: "hpg_role_override"
   };
@@ -59,11 +61,65 @@
   }
 
   function ensureSeeded() {
-    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], dealership: {} };
+    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], dealership: {} };
     if (readStorage(KEYS.employees) === undefined) writeStorage(KEYS.employees, seed.employees || []);
     if (readStorage(KEYS.auditLog) === undefined) writeStorage(KEYS.auditLog, seed.auditLog || []);
     if (readStorage(KEYS.fingers) === undefined) writeStorage(KEYS.fingers, seed.fingers || {});
     if (readStorage(KEYS.attendance) === undefined) writeStorage(KEYS.attendance, seed.attendance || []);
+    if (readStorage(KEYS.stockLedger) === undefined) writeStorage(KEYS.stockLedger, seed.stockLedger || []);
+    if (readStorage(KEYS.physicalCounts) === undefined) writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
+  }
+
+  function computeProtoStockBalances(entries) {
+    var b = { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0, totalTracked: 0 };
+    (entries || []).forEach(function (row) {
+      if (row.confirmationStatus !== "confirmed") return;
+      var q = Number(row.quantity || 0);
+      if (row.fromCategory && Object.prototype.hasOwnProperty.call(b, row.fromCategory)) b[row.fromCategory] -= q;
+      if (row.toCategory && Object.prototype.hasOwnProperty.call(b, row.toCategory)) b[row.toCategory] += q;
+    });
+    b.totalTracked = b.full + b.empty + b.damaged + b.missing_disputed + b.at_filling_plant + b.with_agents;
+    return b;
+  }
+
+  function computeProtoAgentBreakdown(entries, dateStr) {
+    var target = dateStr || getIstDateString();
+    var map = {};
+    (entries || []).forEach(function (row) {
+      if (row.confirmationStatus !== "confirmed" || !row.relatedEmployeeCode) return;
+      var rowDate = row.occurredDateIst || getIstDateString(row.occurredAt);
+      if (rowDate !== target) return;
+      if (["dispatch_out", "return_full_undelivered", "return_empty"].indexOf(row.movementType) === -1) return;
+      if (!map[row.relatedEmployeeCode]) {
+        map[row.relatedEmployeeCode] = {
+          employeeCode: row.relatedEmployeeCode,
+          employeeName: row.relatedEmployeeName || row.relatedEmployeeCode,
+          dispatched: 0,
+          returnedUndelivered: 0,
+          delivered: 0,
+          emptiesReturned: 0,
+          openDifference: 0
+        };
+      }
+      var q = Number(row.quantity || 0);
+      if (row.movementType === "dispatch_out") map[row.relatedEmployeeCode].dispatched += q;
+      if (row.movementType === "return_full_undelivered") map[row.relatedEmployeeCode].returnedUndelivered += q;
+      if (row.movementType === "return_empty") map[row.relatedEmployeeCode].emptiesReturned += q;
+    });
+    var agents = [];
+    var totals = { dispatched: 0, returnedUndelivered: 0, delivered: 0, emptiesReturned: 0, openDifference: 0 };
+    Object.keys(map).forEach(function (code) {
+      var a = map[code];
+      a.delivered = a.dispatched - a.returnedUndelivered;
+      a.openDifference = a.delivered - a.emptiesReturned;
+      agents.push(a);
+      totals.dispatched += a.dispatched;
+      totals.returnedUndelivered += a.returnedUndelivered;
+      totals.delivered += a.delivered;
+      totals.emptiesReturned += a.emptiesReturned;
+      totals.openDifference += a.openDifference;
+    });
+    return { date: target, agents: agents, totals: totals };
   }
 
   function makeInitials(name) {
@@ -928,6 +984,225 @@
       return Promise.resolve(clone(readStorage(KEYS.auditLog) || []));
     },
 
+    getStockBalances: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/stock/balances", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load stock balances." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var entries = readStorage(KEYS.stockLedger) || [];
+      var today = getIstDateString();
+      var todaySummary = { date: today, movementsCount: 0, plantFullReceived: 0, sentToPlant: 0, dispatched: 0, returnedUndelivered: 0, emptiesReturned: 0, damagedMarked: 0, missingMarked: 0 };
+      entries.forEach(function (r) {
+        if ((r.occurredDateIst || getIstDateString(r.occurredAt)) !== today) return;
+        var q = Number(r.quantity || 0);
+        todaySummary.movementsCount += 1;
+        if (r.movementType === "plant_full_receipt" || r.movementType === "plant_refill_return") todaySummary.plantFullReceived += q;
+        if (r.movementType === "plant_empty_out") todaySummary.sentToPlant += q;
+        if (r.movementType === "dispatch_out") todaySummary.dispatched += q;
+        if (r.movementType === "return_full_undelivered") todaySummary.returnedUndelivered += q;
+        if (r.movementType === "return_empty") todaySummary.emptiesReturned += q;
+        if (r.movementType === "damaged_marked") todaySummary.damagedMarked += q;
+        if (r.movementType === "missing_disputed") todaySummary.missingMarked += q;
+      });
+      return Promise.resolve({
+        ok: true,
+        data: { balances: computeProtoStockBalances(entries), todaySummary: todaySummary }
+      });
+    },
+
+    getStockLedger: function (filters) {
+      if (isServerMode()) {
+        var params = new URLSearchParams();
+        Object.keys(filters || {}).forEach(function (k) {
+          if (filters[k]) params.set(k, filters[k]);
+        });
+        var qs = params.toString();
+        return apiFetch("/api/stock/ledger" + (qs ? "?" + qs : ""), { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load stock ledger." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var entries = clone(readStorage(KEYS.stockLedger) || []);
+      var balances = computeProtoStockBalances(entries);
+      var f = filters || {};
+      var filtered = entries.filter(function (e) {
+        if (f.movementType && f.movementType !== "all" && e.movementType !== f.movementType) return false;
+        if (f.cylinderStatus && f.cylinderStatus !== "all" && e.cylinderStatus !== f.cylinderStatus && e.fromCategory !== f.cylinderStatus && e.toCategory !== f.cylinderStatus) return false;
+        if (f.employeeId && f.employeeId !== "all" && e.relatedEmployeeCode !== f.employeeId) return false;
+        if (f.dateFrom && e.occurredDateIst < f.dateFrom) return false;
+        if (f.dateTo && e.occurredDateIst > f.dateTo) return false;
+        if (f.search) {
+          var q = f.search.toLowerCase();
+          var hay = (e.transactionId + " " + e.movementLabel + " " + (e.relatedEmployeeName || "") + " " + (e.notes || "")).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+      var emps = (readStorage(KEYS.employees) || []).filter(function (u) { return u.active; }).map(function (u) {
+        return { id: u.id, employeeCode: u.id, name: u.name, role: u.role };
+      });
+      return Promise.resolve({ ok: true, data: { entries: filtered, balances: balances, employees: emps } });
+    },
+
+    createStockMovement: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/stock/movements", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not record movement." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var entries = readStorage(KEYS.stockLedger) || [];
+      if (payload.idempotencyKey) {
+        for (var k = 0; k < entries.length; k++) {
+          if (entries[k].idempotencyKey === payload.idempotencyKey) {
+            return Promise.resolve({ ok: true, data: { entry: entries[k], balances: computeProtoStockBalances(entries), duplicate: true } });
+          }
+        }
+      }
+      var qty = Number(payload.quantity);
+      if (!Number.isInteger(qty) || qty <= 0) return Promise.resolve({ ok: false, error: "Quantity must be a whole number greater than 0." });
+      var balances = computeProtoStockBalances(entries);
+      var fromCat = payload.fromCategory || null;
+      var toCat = payload.toCategory || null;
+      if (fromCat && balances[fromCat] - qty < 0) {
+        return Promise.resolve({ ok: false, error: "Insufficient balance in " + fromCat + " (available: " + balances[fromCat] + ")." });
+      }
+      var nextId = entries.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var emps = readStorage(KEYS.employees) || [];
+      var emp = null;
+      if (payload.relatedEmployeeId) {
+        for (var i = 0; i < emps.length; i++) {
+          if (emps[i].id === payload.relatedEmployeeId) { emp = emps[i]; break; }
+        }
+      }
+      var nowIso = new Date().toISOString();
+      var entry = {
+        id: nextId,
+        transactionId: "L-" + String(nextId).padStart(4, "0"),
+        movementType: payload.movementType,
+        movementLabel: payload.movementType,
+        cylinderStatus: (toCat && toCat !== "at_filling_plant" && toCat !== "with_agents") ? toCat : (fromCat || toCat),
+        fromCategory: fromCat,
+        toCategory: toCat,
+        quantity: qty,
+        occurredAt: nowIso,
+        occurredDateIst: getIstDateString(nowIso),
+        relatedEmployeeCode: emp ? emp.id : null,
+        relatedEmployeeName: emp ? emp.name : null,
+        relatedTripId: null,
+        confirmationStatus: "confirmed",
+        recordedByName: actor ? actor.name : "Staff",
+        auditRef: "AUD-PROTO",
+        notes: payload.notes || "",
+        idempotencyKey: payload.idempotencyKey || null
+      };
+      entries.unshift(entry);
+      writeStorage(KEYS.stockLedger, entries);
+      if (payload.countId) {
+        var counts = readStorage(KEYS.physicalCounts) || [];
+        counts.forEach(function (c) {
+          if (String(c.id) === String(payload.countId)) {
+            c.status = "resolved";
+            c.resolvedByName = actor ? actor.name : "Admin";
+            c.resolvedAt = nowIso;
+            c.resolutionNote = payload.notes || "";
+          }
+        });
+        writeStorage(KEYS.physicalCounts, counts);
+      }
+      return Promise.resolve({ ok: true, data: { entry: entry, balances: computeProtoStockBalances(entries), duplicate: false } });
+    },
+
+    getPhysicalCounts: function (dateStr) {
+      if (isServerMode()) {
+        var qs = dateStr ? "?date=" + encodeURIComponent(dateStr) : "";
+        return apiFetch("/api/stock/counts" + qs, { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load physical counts." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var counts = clone(readStorage(KEYS.physicalCounts) || []);
+      var entries = readStorage(KEYS.stockLedger) || [];
+      var targetDate = dateStr || getIstDateString();
+      return Promise.resolve({
+        ok: true,
+        data: {
+          counts: counts,
+          balances: computeProtoStockBalances(entries),
+          agentBreakdown: computeProtoAgentBreakdown(entries, targetDate)
+        }
+      });
+    },
+
+    recordPhysicalCount: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/stock/counts", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not save physical count." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var counts = readStorage(KEYS.physicalCounts) || [];
+      var entries = readStorage(KEYS.stockLedger) || [];
+      var sys = computeProtoStockBalances(entries);
+      var pf = Number(payload.physicalFull);
+      var pe = Number(payload.physicalEmpty);
+      var pd = Number(payload.physicalDamaged);
+      var df = pf - sys.full;
+      var de = pe - sys.empty;
+      var dd = pd - sys.damaged;
+      var matched = df === 0 && de === 0 && dd === 0;
+      var nextId = counts.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var countDate = payload.countDate || getIstDateString();
+      var count = {
+        id: nextId,
+        countCode: "CNT-" + String(nextId).padStart(4, "0"),
+        countType: payload.countType || "closing",
+        countDate: countDate,
+        countedAt: new Date().toISOString(),
+        countedByName: actor ? actor.name : "Godown manager",
+        systemFull: sys.full,
+        systemEmpty: sys.empty,
+        systemDamaged: sys.damaged,
+        physicalFull: pf,
+        physicalEmpty: pe,
+        physicalDamaged: pd,
+        discrepancyFull: df,
+        discrepancyEmpty: de,
+        discrepancyDamaged: dd,
+        status: matched ? "matched" : "discrepancy_flagged",
+        notes: payload.notes || ""
+      };
+      counts.unshift(count);
+      writeStorage(KEYS.physicalCounts, counts);
+      return Promise.resolve({ ok: true, data: { count: count, agentBreakdown: computeProtoAgentBreakdown(entries, countDate) } });
+    },
+
+    getDiscrepancyBreakdown: function (dateStr) {
+      if (isServerMode()) {
+        var qs = dateStr ? "?date=" + encodeURIComponent(dateStr) : "";
+        return apiFetch("/api/stock/discrepancy-breakdown" + qs, { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load breakdown." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var entries = readStorage(KEYS.stockLedger) || [];
+      return Promise.resolve({ ok: true, data: computeProtoAgentBreakdown(entries, dateStr) });
+    },
+
     getSession: function () {
       var session = readStorage(KEYS.session);
       return session === undefined ? null : clone(session);
@@ -951,11 +1226,13 @@
 
     resetSampleData: function () {
       if (isServerMode()) return Promise.resolve(false);
-      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [] };
+      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [] };
       writeStorage(KEYS.employees, seed.employees || []);
       writeStorage(KEYS.auditLog, seed.auditLog || []);
       writeStorage(KEYS.fingers, seed.fingers || {});
       writeStorage(KEYS.attendance, seed.attendance || []);
+      writeStorage(KEYS.stockLedger, seed.stockLedger || []);
+      writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
       removeStorage(KEYS.roleOverride);
       writeStorage(KEYS.session, { employeeId: "EMP-001", signedOut: false });
       return Promise.resolve(true);

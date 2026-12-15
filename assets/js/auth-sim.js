@@ -51,6 +51,9 @@
     "finger-enrollment": ["admin"],
     "attendance-kiosk": ["admin", "office"],
     attendance: ["admin", "office", "godown", "godown_manager", "delivery", "driver"],
+    stock: ["admin", "godown_manager", "godown"],
+    "stock-ledger": ["admin", "godown_manager", "godown"],
+    "stock-count": ["admin", "godown_manager", "godown"],
     "audit-log": ["admin"]
   };
 
@@ -72,6 +75,24 @@
       label: "Attendance kiosk",
       href: "attendance-kiosk.html",
       roles: ["admin", "office"]
+    },
+    {
+      pageKey: "stock",
+      label: "Stock balances",
+      href: "stock.html",
+      roles: ["admin", "godown_manager", "godown"]
+    },
+    {
+      pageKey: "stock-ledger",
+      label: "Stock ledger",
+      href: "stock-ledger.html",
+      roles: ["admin", "godown_manager", "godown"]
+    },
+    {
+      pageKey: "stock-count",
+      label: "Physical count",
+      href: "stock-count.html",
+      roles: ["admin", "godown_manager", "godown"]
     },
     {
       pageKey: "staff",

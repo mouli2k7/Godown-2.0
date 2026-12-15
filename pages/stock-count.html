@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Physical stock count — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+  <style>
+    .count-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-6);
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .count-grid.has-form {
+        grid-template-columns: minmax(320px, 0.95fr) minmax(0, 1.4fr);
+      }
+    }
+
+    .compare-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: var(--space-3);
+      align-items: end;
+      padding-bottom: var(--space-3);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .system-figure {
+      font-family: var(--font-display);
+      font-size: 1.75rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      line-height: 1;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      var CATEGORY_LABELS = {
+        full: "Full cylinders",
+        empty: "Empty cylinders",
+        damaged: "Damaged cylinders",
+        missing_disputed: "Missing or disputed",
+        at_filling_plant: "At filling plant",
+        with_agents: "Out with delivery agents"
+      };
+
+      function getTodayIst() {
+        try {
+          return new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Asia/Kolkata",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+          }).format(new Date());
+        } catch (err) {
+          return new Date().toISOString().slice(0, 10);
+        }
+      }
+
+      function createIdempotencyKey(prefix) {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+          return prefix + "-" + window.crypto.randomUUID();
+        }
+        return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+      }
+
+      function formatDiff(val) {
+        var n = Number(val || 0);
+        if (n === 0) return "0 (Match)";
+        return n > 0 ? "+" + n + " (Over)" : n + " (Short by " + Math.abs(n) + ")";
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "stock-count",
+        pageTitle: "Physical stock count"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var role = shell.context.effectiveRole;
+        var isAdmin = role === "admin";
+        var canCount = role === "admin" || role === "godown_manager";
+
+        var activeCountKey = createIdempotencyKey("cnt");
+        var isSubmittingCount = false;
+        var selectedBreakdownDate = getTodayIst();
+
+        var viewNotice = !canCount
+          ? '<div class="alert alert-info" style="margin-bottom: var(--space-5);">' +
+            '<div class="alert-body">' +
+            ui.ICONS.info +
+            "<span>View-only access. Only the godown manager or administrator can record physical counts, and only the administrator can approve adjustments.</span>" +
+            "</div>" +
+            "</div>"
+          : "";
+
+        var countFormHtml = canCount
+          ? '<section class="panel stack-4" aria-labelledby="record-count-heading">' +
+            "<div>" +
+            '<h2 id="record-count-heading">Record physical count</h2>' +
+            '<p class="type-caption">Counted at the start (opening) and end (closing) of each day. Never overwrites the ledger.</p>' +
+            "</div>" +
+            '<form id="count-form" class="form-stack" novalidate>' +
+            '<div id="count-form-error" class="alert alert-error is-hidden" role="alert" aria-live="polite">' +
+            '<div class="alert-body">' + ui.ICONS.warning + '<span id="count-form-error-text"></span></div>' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="cnt-type">Checkpoint</label>' +
+            '<select id="cnt-type" class="field-control">' +
+            '<option value="opening">Opening count (start of day)</option>' +
+            '<option value="closing" selected>Closing count (end of day)</option>' +
+            "</select>" +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="cnt-date">Count date (IST)</label>' +
+            '<input id="cnt-date" class="field-control" type="date" value="' + esc(getTodayIst()) + '" required>' +
+            "</div>" +
+            '<div class="compare-row">' +
+            '<div class="field"><label class="field-label" for="cnt-full">Physical full count</label><input id="cnt-full" class="field-control tabular-nums" type="number" min="0" step="1" required placeholder="0"></div>' +
+            '<div><div class="type-caption">System balance</div><div id="sys-full" class="system-figure tabular-nums">0</div></div>' +
+            "</div>" +
+            '<div class="compare-row">' +
+            '<div class="field"><label class="field-label" for="cnt-empty">Physical empty count</label><input id="cnt-empty" class="field-control tabular-nums" type="number" min="0" step="1" required placeholder="0"></div>' +
+            '<div><div class="type-caption">System balance</div><div id="sys-empty" class="system-figure tabular-nums">0</div></div>' +
+            "</div>" +
+            '<div class="compare-row">' +
+            '<div class="field"><label class="field-label" for="cnt-damaged">Physical damaged count</label><input id="cnt-damaged" class="field-control tabular-nums" type="number" min="0" step="1" required placeholder="0"></div>' +
+            '<div><div class="type-caption">System balance</div><div id="sys-damaged" class="system-figure tabular-nums">0</div></div>' +
+            "</div>" +
+            '<div class="field">' +
+            '<label class="field-label" for="cnt-notes">Notes (optional)</label>' +
+            '<input id="cnt-notes" class="field-control" type="text" maxlength="200" placeholder="Opening/closing observation">' +
+            "</div>" +
+            '<button type="submit" id="cnt-submit-btn" class="btn btn-primary">Save physical count</button>' +
+            "</form>" +
+            "</section>"
+          : "";
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Physical stock count</h1>" +
+          '<p class="page-subtitle">Compare physical floor counts against ledger-derived balances and trace mismatches per delivery agent.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-secondary" href="stock.html">Stock balances</a>' +
+          '<a class="btn btn-secondary" href="stock-ledger.html">Stock ledger</a>' +
+          "</div>" +
+          "</div>" +
+          viewNotice +
+          '<div id="discrepancy-banner-wrap"></div>' +
+          '<div class="count-grid' + (canCount ? " has-form" : "") + '">' +
+          countFormHtml +
+          '<section class="stack-5">' +
+          '<div class="stack-3" aria-labelledby="agent-breakdown-heading">' +
+          '<div class="section-header" style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:var(--space-3);">' +
+          "<div>" +
+          '<h2 id="agent-breakdown-heading">Per-agent breakdown for discrepancy tracing</h2>' +
+          "<p>Derived directly from confirmed dispatch and return ledger entries for the selected IST date.</p>" +
+          "</div>" +
+          '<div class="field" style="min-width:170px;">' +
+          '<label class="field-label" for="breakdown-date">Breakdown date (IST)</label>' +
+          '<input id="breakdown-date" class="field-control field-control-compact" type="date" value="' + esc(selectedBreakdownDate) + '">' +
+          "</div>" +
+          "</div>" +
+          '<div id="agent-breakdown-wrap" class="ledger-wrap"></div>' +
+          "</div>" +
+          "</section>" +
+          "</div>" +
+          '<section class="section" aria-labelledby="count-history-heading">' +
+          '<div class="section-header">' +
+          '<h2 id="count-history-heading">Physical count history</h2>' +
+          "<p>Every opening and closing count keeps the system balance snapshot alongside the physical count.</p>" +
+          "</div>" +
+          '<div id="counts-history-wrap" class="ledger-wrap"></div>' +
+          "</section>";
+
+        var bannerWrap = document.getElementById("discrepancy-banner-wrap");
+        var breakdownWrap = document.getElementById("agent-breakdown-wrap");
+        var historyWrap = document.getElementById("counts-history-wrap");
+        var breakdownDateInput = document.getElementById("breakdown-date");
+
+        function renderAgentBreakdown(breakdown) {
+          var agents = (breakdown && breakdown.agents) || [];
+          var totals = (breakdown && breakdown.totals) || {
+            dispatched: 0,
+            returnedUndelivered: 0,
+            delivered: 0,
+            emptiesReturned: 0,
+            openDifference: 0
+          };
+
+          if (agents.length === 0) {
+            breakdownWrap.innerHTML =
+              '<div class="empty-state">' +
+              "<p>No delivery agent dispatches or returns recorded on " + esc((breakdown && breakdown.date) || selectedBreakdownDate) + ".</p>" +
+              "</div>";
+            return;
+          }
+
+          var rowsHtml = agents
+            .map(function (a) {
+              var diffClass = a.openDifference !== 0 ? ' style="color: var(--red-700); font-weight: 600;"' : "";
+              return (
+                "<tr>" +
+                "<td><strong>" + esc(a.employeeName) + '</strong><div class="type-caption">' + esc(a.employeeCode) + "</div></td>" +
+                '<td data-label="Dispatched" class="num tabular-nums">' + Number(a.dispatched) + "</td>" +
+                '<td data-label="Returned undelivered" class="num tabular-nums">' + Number(a.returnedUndelivered) + "</td>" +
+                '<td data-label="Delivered" class="num tabular-nums"><strong>' + Number(a.delivered) + "</strong></td>" +
+                '<td data-label="Empties returned" class="num tabular-nums">' + Number(a.emptiesReturned) + "</td>" +
+                '<td data-label="Open difference" class="num tabular-nums"' + diffClass + ">" + (a.openDifference !== 0 ? ui.ICONS.warning + " " : "") + Number(a.openDifference) + "</td>" +
+                "</tr>"
+              );
+            })
+            .join("");
+
+          breakdownWrap.innerHTML =
+            '<table class="ledger ledger-responsive">' +
+            '<caption class="ledger-caption">Per-agent cylinder trace for ' + esc(breakdown.date) + "</caption>" +
+            "<thead><tr>" +
+            '<th scope="col">Delivery agent</th>' +
+            '<th scope="col" class="num">Dispatched</th>' +
+            '<th scope="col" class="num">Returned undelivered</th>' +
+            '<th scope="col" class="num">Delivered</th>' +
+            '<th scope="col" class="num">Empties returned</th>' +
+            '<th scope="col" class="num">Open diff</th>' +
+            "</tr></thead>" +
+            "<tbody>" +
+            rowsHtml +
+            '<tr class="total">' +
+            "<td>Total</td>" +
+            '<td data-label="Dispatched" class="num tabular-nums">' + Number(totals.dispatched) + "</td>" +
+            '<td data-label="Returned undelivered" class="num tabular-nums">' + Number(totals.returnedUndelivered) + "</td>" +
+            '<td data-label="Delivered" class="num tabular-nums"><span class="figure">' + Number(totals.delivered) + "</span></td>" +
+            '<td data-label="Empties returned" class="num tabular-nums">' + Number(totals.emptiesReturned) + "</td>" +
+            '<td data-label="Open diff" class="num tabular-nums"><span class="figure">' + Number(totals.openDifference) + "</span></td>" +
+            "</tr>" +
+            "</tbody>" +
+            "</table>";
+        }
+
+        function renderAdjustmentDialog(count) {
+          var backdrop = document.createElement("div");
+          backdrop.className = "modal-backdrop";
+
+          var dialog = document.createElement("div");
+          dialog.className = "dialog";
+          dialog.setAttribute("role", "dialog");
+          dialog.setAttribute("aria-modal", "true");
+          dialog.setAttribute("aria-labelledby", "adj-dialog-title");
+
+          var defaultCat = count.discrepancyFull !== 0 ? "full" : (count.discrepancyEmpty !== 0 ? "empty" : "damaged");
+          var defaultDiff = count.discrepancyFull !== 0 ? count.discrepancyFull : (count.discrepancyEmpty !== 0 ? count.discrepancyEmpty : count.discrepancyDamaged);
+          var defaultQty = Math.max(1, Math.abs(defaultDiff));
+          var isGain = defaultDiff > 0;
+
+          var catOptions = Object.keys(CATEGORY_LABELS)
+            .map(function (k) {
+              return '<option value="' + k + '"' + (k === defaultCat ? " selected" : "") + ">" + esc(CATEGORY_LABELS[k]) + "</option>";
+            })
+            .join("");
+
+          dialog.innerHTML =
+            '<h2 id="adj-dialog-title" class="type-subheading">Approve adjustment for ' + esc(count.countCode) + "</h2>" +
+            '<p class="type-table muted" style="margin-top:var(--space-2);">Appends a separate ledger adjustment entry without altering original count or ledger history.</p>' +
+            '<form id="adj-form" class="form-stack" style="margin-top:var(--space-4);" novalidate>' +
+            '<div id="adj-error" class="alert alert-error is-hidden"><div class="alert-body">' + ui.ICONS.warning + '<span id="adj-error-text"></span></div></div>' +
+            '<div class="field"><label class="field-label" for="adj-from">Decreases (from category)</label><select id="adj-from" class="field-control"><option value="none">None (surplus / addition)</option>' + catOptions + "</select></div>" +
+            '<div class="field"><label class="field-label" for="adj-to">Increases (to category)</label><select id="adj-to" class="field-control"><option value="none">None (write-off / removal)</option>' + catOptions + "</select></div>" +
+            '<div class="field"><label class="field-label" for="adj-qty">Quantity</label><input id="adj-qty" class="field-control tabular-nums" type="number" min="1" step="1" value="' + defaultQty + '" required></div>' +
+            '<div class="field"><label class="field-label" for="adj-reason">Written reason</label><input id="adj-reason" class="field-control" type="text" minlength="3" required placeholder="Reason after investigating discrepancy"></div>' +
+            '<div class="dialog-actions">' +
+            '<button type="button" class="btn btn-secondary" data-adj-cancel>Cancel</button>' +
+            '<button type="submit" class="btn btn-primary" data-adj-submit>Record approved adjustment</button>' +
+            "</div>" +
+            "</form>";
+
+          backdrop.appendChild(dialog);
+          document.body.appendChild(backdrop);
+
+          var fromSel = dialog.querySelector("#adj-from");
+          var toSel = dialog.querySelector("#adj-to");
+          if (isGain) {
+            fromSel.value = "none";
+            toSel.value = defaultCat;
+          } else {
+            fromSel.value = defaultCat;
+            toSel.value = "none";
+          }
+
+          var adjKey = createIdempotencyKey("adj");
+          var adjBusy = false;
+
+          dialog.querySelector("[data-adj-cancel]").addEventListener("click", function () {
+            document.body.removeChild(backdrop);
+          });
+
+          dialog.querySelector("#adj-form").addEventListener("submit", function (event) {
+            event.preventDefault();
+            if (adjBusy) return;
+            var errEl = dialog.querySelector("#adj-error");
+            var errTextEl = dialog.querySelector("#adj-error-text");
+            errEl.classList.add("is-hidden");
+
+            adjBusy = true;
+            var submitBtn = dialog.querySelector("[data-adj-submit]");
+            submitBtn.disabled = true;
+
+            window.HPG_API.createStockMovement(
+              {
+                movementType: "approved_adjustment",
+                fromCategory: fromSel.value === "none" ? null : fromSel.value,
+                toCategory: toSel.value === "none" ? null : toSel.value,
+                quantity: Number(dialog.querySelector("#adj-qty").value),
+                notes: dialog.querySelector("#adj-reason").value.trim(),
+                countId: count.id,
+                idempotencyKey: adjKey
+              },
+              shell.context.effectiveUser
+            ).then(function (res) {
+              adjBusy = false;
+              submitBtn.disabled = false;
+              if (!res.ok) {
+                errTextEl.textContent = res.error || "Could not record adjustment.";
+                errEl.classList.remove("is-hidden");
+                return;
+              }
+              document.body.removeChild(backdrop);
+              ui.showToast("Approved adjustment recorded and discrepancy marked resolved.", false);
+              loadPageData(count.countDate);
+            });
+          });
+        }
+
+        function loadPageData(dateOverride) {
+          var targetDate = dateOverride || selectedBreakdownDate;
+          window.HPG_API.getPhysicalCounts(targetDate).then(function (res) {
+            if (!res.ok) {
+              bannerWrap.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning +
+                "<span>" + esc(res.error || "Could not load physical counts.") + "</span>" +
+                "</div></div>";
+              return;
+            }
+
+            var b = res.data.balances || {};
+            if (document.getElementById("sys-full")) {
+              document.getElementById("sys-full").textContent = String(Number(b.full || 0));
+              document.getElementById("sys-empty").textContent = String(Number(b.empty || 0));
+              document.getElementById("sys-damaged").textContent = String(Number(b.damaged || 0));
+            }
+
+            var counts = res.data.counts || [];
+            var flagged = counts.filter(function (c) { return c.status === "discrepancy_flagged"; });
+
+            if (flagged.length > 0) {
+              var latest = flagged[0];
+              var diffs = [];
+              if (latest.discrepancyFull !== 0) diffs.push("Full: " + formatDiff(latest.discrepancyFull));
+              if (latest.discrepancyEmpty !== 0) diffs.push("Empty: " + formatDiff(latest.discrepancyEmpty));
+              if (latest.discrepancyDamaged !== 0) diffs.push("Damaged: " + formatDiff(latest.discrepancyDamaged));
+
+              bannerWrap.innerHTML =
+                '<section class="section">' +
+                '<div class="alert alert-error" role="alert">' +
+                '<div class="alert-body" style="justify-content:space-between;width:100%;flex-wrap:wrap;">' +
+                '<div style="display:flex;gap:var(--space-3);align-items:flex-start;">' +
+                ui.ICONS.warning +
+                "<div>" +
+                "<strong>Discrepancy flagged on " + esc(latest.countCode) + " (" + esc(latest.countType) + " · " + esc(latest.countDate) + "):</strong> " +
+                esc(diffs.join(" · ")) +
+                '<div class="type-caption" style="color:var(--red-700);margin-top:var(--space-1);">Trace the per-agent breakdown below. Original ledger history is preserved.</div>' +
+                "</div>" +
+                "</div>" +
+                (isAdmin ? '<button type="button" id="resolve-latest-btn" class="btn btn-secondary">Approve adjustment</button>' : "") +
+                "</div>" +
+                "</div>" +
+                "</section>";
+
+              var resolveBtn = document.getElementById("resolve-latest-btn");
+              if (resolveBtn) {
+                resolveBtn.addEventListener("click", function () {
+                  renderAdjustmentDialog(latest);
+                });
+              }
+            } else {
+              bannerWrap.innerHTML = "";
+            }
+
+            if (res.data.agentBreakdown) {
+              breakdownDateInput.value = res.data.agentBreakdown.date || targetDate;
+              renderAgentBreakdown(res.data.agentBreakdown);
+            }
+
+            if (counts.length === 0) {
+              historyWrap.innerHTML =
+                '<div class="empty-state"><p>No physical stock counts recorded yet. Enter the start-of-day or end-of-day count above.</p></div>';
+              return;
+            }
+
+            var rowsHtml = counts
+              .map(function (c) {
+                var badge =
+                  c.status === "matched"
+                    ? '<span class="badge badge-confirmed">' + ui.ICONS.check + "Matched</span>"
+                    : c.status === "resolved"
+                      ? '<span class="badge badge-info">' + ui.ICONS.check + "Resolved</span>"
+                      : '<span class="badge badge-error">' + ui.ICONS.warning + "Discrepancy flagged</span>";
+
+                var diffSummary =
+                  "Full " + formatDiff(c.discrepancyFull) +
+                  " · Empty " + formatDiff(c.discrepancyEmpty) +
+                  " · Damaged " + formatDiff(c.discrepancyDamaged);
+
+                var actionCell = "";
+                if (c.status === "discrepancy_flagged" && isAdmin) {
+                  actionCell = '<button type="button" class="btn btn-secondary" data-resolve-count="' + esc(c.id) + '">Approve adjustment</button>';
+                } else if (c.status === "resolved") {
+                  actionCell = '<span class="type-caption">Adjusted by ' + esc(c.resolvedByName || "Admin") + "</span>";
+                } else {
+                  actionCell = '<span class="muted">—</span>';
+                }
+
+                return (
+                  "<tr>" +
+                  "<td><strong>" + esc(c.countCode) + '</strong><div class="type-caption">' + esc(c.countType + " · " + c.countDate) + "</div></td>" +
+                  '<td data-label="Counted at" class="tabular-nums">' + esc(ui.formatIstTimestamp(c.countedAt)) + '<div class="type-caption">' + esc(c.countedByName) + "</div></td>" +
+                  '<td data-label="System" class="tabular-nums">F: ' + Number(c.systemFull) + " · E: " + Number(c.systemEmpty) + " · D: " + Number(c.systemDamaged) + "</td>" +
+                  '<td data-label="Physical" class="tabular-nums"><strong>F: ' + Number(c.physicalFull) + " · E: " + Number(c.physicalEmpty) + " · D: " + Number(c.physicalDamaged) + "</strong></td>" +
+                  '<td data-label="Difference"' + (c.status === "discrepancy_flagged" ? ' style="color:var(--red-700);font-weight:600;"' : "") + ">" + esc(diffSummary) + (c.notes ? '<div class="type-caption">' + esc(c.notes) + "</div>" : "") + "</td>" +
+                  '<td data-label="Status">' + badge + "</td>" +
+                  '<td data-label="Action">' + actionCell + "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            historyWrap.innerHTML =
+              '<table class="ledger ledger-responsive">' +
+              "<thead><tr>" +
+              '<th scope="col">Count ID</th>' +
+              '<th scope="col">Recorded</th>' +
+              '<th scope="col">System balance</th>' +
+              '<th scope="col">Physical count</th>' +
+              '<th scope="col">Difference</th>' +
+              '<th scope="col">Status</th>' +
+              '<th scope="col">Resolution</th>' +
+              "</tr></thead>" +
+              "<tbody>" +
+              rowsHtml +
+              "</tbody>" +
+              "</table>";
+
+            historyWrap.querySelectorAll("[data-resolve-count]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var targetId = btn.getAttribute("data-resolve-count");
+                var targetCount = counts.find(function (item) { return String(item.id) === String(targetId); });
+                if (targetCount) renderAdjustmentDialog(targetCount);
+              });
+            });
+          });
+        }
+
+        breakdownDateInput.addEventListener("change", function () {
+          selectedBreakdownDate = breakdownDateInput.value || getTodayIst();
+          window.HPG_API.getDiscrepancyBreakdown(selectedBreakdownDate).then(function (res) {
+            if (res.ok) renderAgentBreakdown(res.data);
+          });
+        });
+
+        if (canCount) {
+          var countForm = document.getElementById("count-form");
+          var errBox = document.getElementById("count-form-error");
+          var errText = document.getElementById("count-form-error-text");
+          var submitBtn = document.getElementById("cnt-submit-btn");
+
+          ["cnt-type", "cnt-date", "cnt-full", "cnt-empty", "cnt-damaged", "cnt-notes"].forEach(function (id) {
+            var el = document.getElementById(id);
+            el.addEventListener("input", function () { activeIdempotencyKey = createIdempotencyKey("cnt"); });
+            el.addEventListener("change", function () { activeIdempotencyKey = createIdempotencyKey("cnt"); });
+          });
+
+          countForm.addEventListener("submit", function (event) {
+            event.preventDefault();
+            if (isSubmittingCount) return;
+
+            errBox.classList.add("is-hidden");
+            var countDate = document.getElementById("cnt-date").value;
+            var payload = {
+              countType: document.getElementById("cnt-type").value,
+              countDate: countDate,
+              physicalFull: Number(document.getElementById("cnt-full").value),
+              physicalEmpty: Number(document.getElementById("cnt-empty").value),
+              physicalDamaged: Number(document.getElementById("cnt-damaged").value),
+              notes: document.getElementById("cnt-notes").value.trim(),
+              idempotencyKey: activeIdempotencyKey
+            };
+
+            isSubmittingCount = true;
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Saving...";
+
+            window.HPG_API.recordPhysicalCount(payload, shell.context.effectiveUser).then(function (res) {
+              isSubmittingCount = false;
+              submitBtn.disabled = false;
+              submitBtn.textContent = "Save physical count";
+
+              if (!res.ok) {
+                errText.textContent = res.error || "Could not save physical count.";
+                errBox.classList.remove("is-hidden");
+                return;
+              }
+
+              activeIdempotencyKey = createIdempotencyKey("cnt");
+              selectedBreakdownDate = countDate || selectedBreakdownDate;
+              var c = res.data.count;
+              ui.showToast(
+                c && c.status === "discrepancy_flagged"
+                  ? "Discrepancy flagged on " + c.countCode + ". Review per-agent breakdown below."
+                  : "Physical count matched system balance.",
+                false
+              );
+              loadPageData(selectedBreakdownDate);
+            });
+          });
+        }
+
+        loadPageData(selectedBreakdownDate);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -94,7 +94,7 @@
         </svg>
         <span>Prototype. Data is sample data saved in this browser, and fingerprint scans are simulated.</span>
       </div>
-      <span class="type-caption">Current stage: Phase 2</span>
+      <span class="type-caption">Current stage: Phase 3</span>
     </div>
   </div>
 
@@ -260,15 +260,28 @@
         <article class="phase-block" aria-labelledby="phase-3-title">
           <div class="phase-header">
             <h3 id="phase-3-title">Phase 3: Cylinder stock ledger</h3>
-            <span class="badge badge-pending">
+            <span class="badge badge-confirmed">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 16 14"></polyline>
+                <polyline points="20 6 9 17 4 12"></polyline>
               </svg>
-              Not started
+              Built for review
             </span>
           </div>
-          <p class="phase-meta">Planned pages: Stock balances, stock ledger, and physical stock count.</p>
+          <p class="phase-meta">Append-only stock ledger, derived balances by category, duplicate protection, physical counts, and per-agent discrepancy breakdown.</p>
+          <ul class="page-links">
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/stock.html">Stock balances</a>
+              <span class="page-link-desc">Full, empty, damaged, missing/disputed, and in-transit totals calculated from the ledger.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/stock-ledger.html">Stock ledger</a>
+              <span class="page-link-desc">Filterable ruled movement table and add-movement form with negative-balance rejection.</span>
+            </li>
+            <li class="page-link-row">
+              <a class="page-link-title" href="pages/stock-count.html">Physical stock count</a>
+              <span class="page-link-desc">Daily opening/closing physical count comparison, discrepancy flags, and per-agent breakdown.</span>
+            </li>
+          </ul>
         </article>
 
         <article class="phase-block" aria-labelledby="phase-4-title">

@@ -447,13 +447,13 @@ A registered employee can check in and out using an accepted fingerprint, and th
 
 ### Tasks
 
-- [ ] Define cylinder statuses (full, empty, damaged, others as approved) and movement types.
-- [ ] Record stock receipts from the filling plant and dispatches to delivery agents.
-- [ ] Record empty-cylinder returns and refilling movements.
-- [ ] Record returned-undelivered full cylinders, damaged cylinders, missing or disputed cylinders, and approved adjustments.
-- [ ] Maintain balances derived from the ledger (no free overwriting).
-- [ ] Implement physical stock counts and discrepancy records.
-- [ ] Preserve full movement history.
+- [x] Define cylinder statuses (full, empty, damaged, others as approved) and movement types. *(Defined in [docs/inventory-model.md](docs/inventory-model.md): `full`, `empty`, `damaged`, `missing_disputed`, `at_filling_plant`, `with_agents` and 10 double-entry movement types)*
+- [x] Record stock receipts from the filling plant and dispatches to delivery agents.
+- [x] Record empty-cylinder returns and refilling movements. *(Refills move `empty -> at_filling_plant -> full` without double-counting)*
+- [x] Record returned-undelivered full cylinders, damaged cylinders, missing or disputed cylinders, and approved adjustments. *(`opening_stock` and `approved_adjustment` restricted to `admin`)*
+- [x] Maintain balances derived from the ledger (no free overwriting). *(Calculated from `stock_ledger_entries` with database triggers blocking `UPDATE`/`DELETE` and server-side rejection of negative balances + `idempotencyKey` duplicate protection)*
+- [x] Implement physical stock counts and discrepancy records. *(`physical_stock_counts` with opening/closing checkpoints, discrepancy flagging, per-agent day breakdown from ledger entries, and admin adjustment resolution)*
+- [x] Preserve full movement history.
 
 ### Movements tracked
 
@@ -956,7 +956,7 @@ hp-gas-management/
 | Technology and hardware selection | Not selected (v1.0). Update: Front-end prototype HTML/CSS/JS; **Backend & database selected: Node.js, Express and PostgreSQL**; hosting and fingerprint scanner still TBD |
 | Build approach (website, viewable after every phase) | Decided in v1.1 |
 | Visual design ([DESIGN.md](DESIGN.md)) | Drafted in v1.1 |
-| Implementation | Not started (v1.0). Phases 0, 1, and 2 built (Express/PostgreSQL backend, migrations, RBAC, staff profiles, 3-finger enrollment simulator, attendance kiosk, manual entries, approvals, and tests) |
+| Implementation | Not started (v1.0). Phases 0, 1, 2, and 3 built (Express/PostgreSQL backend, migrations, RBAC, staff profiles, 3-finger enrollment simulator, attendance kiosk, append-only stock ledger, physical counts, and tests) |
 
 ### Running the Application Locally (macOS)
 
@@ -998,7 +998,12 @@ hp-gas-management/
    npm start
    ```
 5. Open `http://localhost:3000` in your browser and sign in with the `ADMIN_USERNAME` and `ADMIN_PASSWORD` from your `.env`.
-6. Run automated tests:
+6. Optional demo data (never created automatically):
+   ```bash
+   npm run seed:demo
+   ```
+   *(Adds sample staff accounts and sample Phase 3 stock ledger movements only if the ledger is empty.)*
+7. Run automated tests:
    ```bash
    npm test
    ```
@@ -1018,5 +1023,6 @@ hp-gas-management/
 | 1.1 (Phase 0 Owner Decisions) | December 2026 | Recorded Phase 0 owner answers in `docs/workflows.md`, `docs/permissions.md`, and `README.md` (preserving original wording): paper attendance with variable hours and no late/overtime rules; admin enters forgotten check-outs as "entered by admin" (who, when, why); office staff enter manual attendance as "pending" on scanner failure for admin approval; start/end-of-day physical counts with per-agent discrepancy breakdown; godown manager manages stock and decides damaged/missing cylinders; Wi-Fi covers office with phones/PCs and PC+scanner kiosk option. Marked `godown manager` role and `office staff` manual attendance entry as proposed, pending owner confirmation |
 | 1.1 (Phase 2) | December 2026 | Built Phase 2 Staff Profiles & Attendance (backend + frontend): `002_phase2_attendance.sql` (`godown_manager` role, `joined_date`, `fingerprint_templates`, `attendance_records`), `assets/js/scanner-sim.js` (`enroll`/`identify` adapter), `backend/src/routes/employees.js` & `attendance.js` (UTC storage, `Asia/Kolkata` display, 1-minute repeat-scan ignore, one check-in/out per day, admin forgotten check-out, office pending manual entry & admin approval/rejection, server-side RBAC, audit logging), `pages/staff-profile.html`, `finger-enrollment.html`, `attendance-kiosk.html`, `attendance.html`, updated `docs/permissions.md` & tests |
 | 1.1 (Phase 2 Fix) | December 2026 | Enforced honest scanner availability via `SCANNER_MODE` (`none` default, `simulator` dev/demo-only blocked when `NODE_ENV=production`, `device` reserved/not implemented). Added `003_scanner_mode_tracking.sql` (`is_simulated` flag on templates and attendance), `backend/src/services/scannerAdapter.js`, `GET /api/scanner/status`, unavailable/manual-fallback UI + "Check scanner again" button on enrollment & kiosk pages, `backend/scripts/cleanup-simulator.js` dry-run/confirm cleanup script, updated `docs/hardware-validation.md`, and added `tests/scanner-mode.test.js` |
+| 1.1 (Phase 3) | December 2026 | Built Phase 3 Cylinder Stock Ledger (backend + frontend): [docs/inventory-model.md](docs/inventory-model.md) (6 categories + 10 double-entry movements + worked examples), `004_phase3_stock_ledger.sql` (append-only `stock_ledger_entries` with `UPDATE`/`DELETE` triggers and `physical_stock_counts`), `backend/src/services/stockService.js` & `backend/src/routes/stock.js` (ledger-derived balances, negative balance rejection, `idempotencyKey` duplicate protection, per-agent discrepancy breakdown, server RBAC), `pages/stock.html`, `pages/stock-ledger.html`, `pages/stock-count.html`, explicit `npm run seed:demo` script, updated `docs/permissions.md`, and `tests/phase3.test.js` |
 
 > Future additions should be appended without deleting earlier requirements. When a decision changes, document both the original idea and the new decision.

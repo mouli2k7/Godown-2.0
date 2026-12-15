@@ -1,0 +1,887 @@
+const { insertAuditLog } = require("./auditService");
+const { getIstDateString, formatDateOnly } = require("../utils/dateIst");
+
+const CATEGORIES = [
+  "full",
+  "empty",
+  "damaged",
+  "missing_disputed",
+  "at_filling_plant",
+  "with_agents"
+];
+
+const CATEGORY_LABELS = {
+  full: "Full cylinders",
+  empty: "Empty cylinders",
+  damaged: "Damaged cylinders",
+  missing_disputed: "Missing or disputed",
+  at_filling_plant: "At filling plant",
+  with_agents: "Out with delivery agents"
+};
+
+const MOVEMENT_RULES = {
+  opening_stock: {
+    label: "Opening stock (Go-live)",
+    allowedRoles: ["admin"],
+    defaultFrom: null,
+    allowedFrom: [null],
+    defaultTo: "full",
+    allowedTo: CATEGORIES,
+    requiresEmployee: false,
+    requiresReason: true
+  },
+  plant_full_receipt: {
+    label: "New full receipt from plant",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: null,
+    allowedFrom: [null],
+    defaultTo: "full",
+    allowedTo: ["full"],
+    requiresEmployee: false,
+    requiresReason: false
+  },
+  plant_empty_out: {
+    label: "Sent to filling plant",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "empty",
+    allowedFrom: ["empty", "damaged"],
+    defaultTo: "at_filling_plant",
+    allowedTo: ["at_filling_plant"],
+    requiresEmployee: false,
+    requiresReason: false
+  },
+  plant_refill_return: {
+    label: "Returned from refilling",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "at_filling_plant",
+    allowedFrom: ["at_filling_plant"],
+    defaultTo: "full",
+    allowedTo: ["full", "damaged", "empty"],
+    requiresEmployee: false,
+    requiresReason: false
+  },
+  dispatch_out: {
+    label: "Dispatched to delivery agent",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "full",
+    allowedFrom: ["full"],
+    defaultTo: "with_agents",
+    allowedTo: ["with_agents"],
+    requiresEmployee: true,
+    requiresReason: false
+  },
+  return_full_undelivered: {
+    label: "Full returned undelivered",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "with_agents",
+    allowedFrom: ["with_agents"],
+    defaultTo: "full",
+    allowedTo: ["full"],
+    requiresEmployee: true,
+    requiresReason: false
+  },
+  return_empty: {
+    label: "Empty returned by agent",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "with_agents",
+    allowedFrom: ["with_agents"],
+    defaultTo: "empty",
+    allowedTo: ["empty"],
+    requiresEmployee: true,
+    requiresReason: false
+  },
+  damaged_marked: {
+    label: "Classified as damaged",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "full",
+    allowedFrom: ["full", "empty", "with_agents", "at_filling_plant"],
+    defaultTo: "damaged",
+    allowedTo: ["damaged"],
+    requiresEmployee: false,
+    requiresReason: true
+  },
+  missing_disputed: {
+    label: "Classified as missing or disputed",
+    allowedRoles: ["admin", "godown_manager"],
+    defaultFrom: "full",
+    allowedFrom: ["full", "empty", "with_agents", "at_filling_plant", "damaged"],
+    defaultTo: "missing_disputed",
+    allowedTo: ["missing_disputed"],
+    requiresEmployee: false,
+    requiresReason: true
+  },
+  approved_adjustment: {
+    label: "Approved inventory adjustment",
+    allowedRoles: ["admin"],
+    defaultFrom: null,
+    allowedFrom: [null, ...CATEGORIES],
+    defaultTo: null,
+    allowedTo: [null, ...CATEGORIES],
+    requiresEmployee: false,
+    requiresReason: true
+  }
+};
+
+function createEmptyBalances() {
+  return {
+    full: 0,
+    empty: 0,
+    damaged: 0,
+    missing_disputed: 0,
+    at_filling_plant: 0,
+    with_agents: 0,
+    totalTracked: 0
+  };
+}
+
+function normalizeCategoryInput(value) {
+  if (value === undefined || value === null || value === "" || value === "none") {
+    return null;
+  }
+  return String(value).trim();
+}
+
+function parseNonNegativeInt(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const num = Number(value);
+  if (!Number.isInteger(num) || num < 0) return null;
+  return num;
+}
+
+function parsePositiveInt(value) {
+  const num = parseNonNegativeInt(value);
+  if (num === null || num <= 0) return null;
+  return num;
+}
+
+function deriveCylinderStatus(fromCategory, toCategory) {
+  if (toCategory && toCategory !== "at_filling_plant" && toCategory !== "with_agents") {
+    return toCategory;
+  }
+  if (fromCategory && fromCategory !== "at_filling_plant" && fromCategory !== "with_agents") {
+    return fromCategory;
+  }
+  return toCategory || fromCategory || "full";
+}
+
+async function computeBalances(client) {
+  const res = await client.query(
+    `SELECT from_category, to_category, quantity
+     FROM stock_ledger_entries
+     WHERE confirmation_status = 'confirmed'`
+  );
+
+  const balances = createEmptyBalances();
+  for (const row of res.rows) {
+    const qty = Number(row.quantity || 0);
+    if (row.from_category && Object.prototype.hasOwnProperty.call(balances, row.from_category)) {
+      balances[row.from_category] -= qty;
+    }
+    if (row.to_category && Object.prototype.hasOwnProperty.call(balances, row.to_category)) {
+      balances[row.to_category] += qty;
+    }
+  }
+
+  balances.totalTracked =
+    balances.full +
+    balances.empty +
+    balances.damaged +
+    balances.missing_disputed +
+    balances.at_filling_plant +
+    balances.with_agents;
+
+  return balances;
+}
+
+async function computeTodaySummary(client, dateStr) {
+  const targetDate = dateStr || getIstDateString();
+  const res = await client.query(
+    `SELECT movement_type, quantity, occurred_at
+     FROM stock_ledger_entries
+     WHERE confirmation_status = 'confirmed'`
+  );
+
+  const summary = {
+    date: targetDate,
+    movementsCount: 0,
+    plantFullReceived: 0,
+    sentToPlant: 0,
+    dispatched: 0,
+    returnedUndelivered: 0,
+    emptiesReturned: 0,
+    damagedMarked: 0,
+    missingMarked: 0
+  };
+
+  for (const row of res.rows) {
+    if (getIstDateString(row.occurred_at) !== targetDate) continue;
+    const qty = Number(row.quantity || 0);
+    summary.movementsCount += 1;
+    if (row.movement_type === "plant_full_receipt" || row.movement_type === "plant_refill_return") {
+      summary.plantFullReceived += qty;
+    } else if (row.movement_type === "plant_empty_out") {
+      summary.sentToPlant += qty;
+    } else if (row.movement_type === "dispatch_out") {
+      summary.dispatched += qty;
+    } else if (row.movement_type === "return_full_undelivered") {
+      summary.returnedUndelivered += qty;
+    } else if (row.movement_type === "return_empty") {
+      summary.emptiesReturned += qty;
+    } else if (row.movement_type === "damaged_marked") {
+      summary.damagedMarked += qty;
+    } else if (row.movement_type === "missing_disputed") {
+      summary.missingMarked += qty;
+    }
+  }
+
+  return summary;
+}
+
+async function computeAgentBreakdown(client, dateStr) {
+  const targetDate = dateStr || getIstDateString();
+  const [ledgerRes, usersRes] = await Promise.all([
+    client.query(
+      `SELECT movement_type, quantity, occurred_at, related_employee_id
+       FROM stock_ledger_entries
+       WHERE confirmation_status = 'confirmed'
+         AND related_employee_id IS NOT NULL
+         AND movement_type IN ('dispatch_out', 'return_full_undelivered', 'return_empty')`
+    ),
+    client.query(
+      `SELECT id, employee_code, name, role
+       FROM users`
+    )
+  ]);
+
+  const userMap = new Map();
+  for (const u of usersRes.rows) {
+    userMap.set(Number(u.id), u);
+  }
+
+  const byAgent = new Map();
+  for (const row of ledgerRes.rows) {
+    if (getIstDateString(row.occurred_at) !== targetDate) continue;
+    const empId = Number(row.related_employee_id);
+    if (!byAgent.has(empId)) {
+      const emp = userMap.get(empId);
+      byAgent.set(empId, {
+        employeeId: empId,
+        employeeCode: emp ? emp.employee_code : `EMP-${empId}`,
+        employeeName: emp ? emp.name : `Employee #${empId}`,
+        dispatched: 0,
+        returnedUndelivered: 0,
+        delivered: 0,
+        emptiesReturned: 0,
+        openDifference: 0
+      });
+    }
+    const bucket = byAgent.get(empId);
+    const qty = Number(row.quantity || 0);
+    if (row.movement_type === "dispatch_out") {
+      bucket.dispatched += qty;
+    } else if (row.movement_type === "return_full_undelivered") {
+      bucket.returnedUndelivered += qty;
+    } else if (row.movement_type === "return_empty") {
+      bucket.emptiesReturned += qty;
+    }
+  }
+
+  const agents = [];
+  const totals = {
+    dispatched: 0,
+    returnedUndelivered: 0,
+    delivered: 0,
+    emptiesReturned: 0,
+    openDifference: 0
+  };
+
+  for (const item of byAgent.values()) {
+    item.delivered = item.dispatched - item.returnedUndelivered;
+    item.openDifference = item.delivered - item.emptiesReturned;
+    agents.push(item);
+
+    totals.dispatched += item.dispatched;
+    totals.returnedUndelivered += item.returnedUndelivered;
+    totals.delivered += item.delivered;
+    totals.emptiesReturned += item.emptiesReturned;
+    totals.openDifference += item.openDifference;
+  }
+
+  agents.sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+
+  return {
+    date: targetDate,
+    agents,
+    totals
+  };
+}
+
+function formatLedgerRow(row, userMap) {
+  const relatedEmp = row.related_employee_id ? userMap.get(Number(row.related_employee_id)) : null;
+  const recorder = row.recorded_by ? userMap.get(Number(row.recorded_by)) : null;
+  const numericId = Number(row.id);
+  const transactionId = row.transaction_id || `L-${String(numericId).padStart(4, "0")}`;
+  const rule = MOVEMENT_RULES[row.movement_type];
+
+  return {
+    id: numericId,
+    transactionId,
+    movementType: row.movement_type,
+    movementLabel: rule ? rule.label : row.movement_type,
+    cylinderStatus: row.cylinder_status,
+    fromCategory: row.from_category || null,
+    toCategory: row.to_category || null,
+    quantity: Number(row.quantity),
+    occurredAt: row.occurred_at,
+    occurredDateIst: getIstDateString(row.occurred_at),
+    relatedEmployeeId: row.related_employee_id ? Number(row.related_employee_id) : null,
+    relatedEmployeeCode: relatedEmp ? relatedEmp.employee_code : null,
+    relatedEmployeeName: relatedEmp ? relatedEmp.name : null,
+    relatedTripId: row.related_trip_id || null,
+    confirmationStatus: row.confirmation_status,
+    recordedById: Number(row.recorded_by),
+    recordedByCode: recorder ? recorder.employee_code : null,
+    recordedByName: recorder ? recorder.name : "System",
+    auditRef: row.audit_ref || "",
+    countId: row.count_id ? Number(row.count_id) : null,
+    notes: row.notes || "",
+    createdAt: row.created_at
+  };
+}
+
+function formatCountRow(row, userMap) {
+  const counter = row.counted_by ? userMap.get(Number(row.counted_by)) : null;
+  const resolver = row.resolved_by ? userMap.get(Number(row.resolved_by)) : null;
+  const numericId = Number(row.id);
+  return {
+    id: numericId,
+    countCode: row.count_code || `CNT-${String(numericId).padStart(4, "0")}`,
+    countType: row.count_type,
+    countDate: formatDateOnly(row.count_date),
+    countedAt: row.counted_at,
+    countedById: Number(row.counted_by),
+    countedByName: counter ? counter.name : "Staff",
+    systemFull: Number(row.system_full),
+    systemEmpty: Number(row.system_empty),
+    systemDamaged: Number(row.system_damaged),
+    systemMissingDisputed: Number(row.system_missing_disputed || 0),
+    systemAtFillingPlant: Number(row.system_at_filling_plant || 0),
+    systemWithAgents: Number(row.system_with_agents || 0),
+    physicalFull: Number(row.physical_full),
+    physicalEmpty: Number(row.physical_empty),
+    physicalDamaged: Number(row.physical_damaged),
+    discrepancyFull: Number(row.discrepancy_full),
+    discrepancyEmpty: Number(row.discrepancy_empty),
+    discrepancyDamaged: Number(row.discrepancy_damaged),
+    status: row.status,
+    notes: row.notes || "",
+    resolvedByName: resolver ? resolver.name : null,
+    resolvedAt: row.resolved_at || null,
+    resolutionNote: row.resolution_note || ""
+  };
+}
+
+async function loadUserMap(client) {
+  const res = await client.query(
+    `SELECT id, employee_code, name, role, active
+     FROM users
+     ORDER BY id ASC`
+  );
+  const userMap = new Map();
+  for (const row of res.rows) {
+    userMap.set(Number(row.id), row);
+  }
+  return userMap;
+}
+
+async function resolveEmployeeByIdentifier(client, identifier) {
+  if (identifier === undefined || identifier === null || identifier === "") return null;
+  const raw = String(identifier).trim();
+  const isNumeric = /^\d+$/.test(raw);
+  const res = isNumeric
+    ? await client.query("SELECT id, employee_code, name, role, active FROM users WHERE id = $1 LIMIT 1", [Number(raw)])
+    : await client.query(
+        "SELECT id, employee_code, name, role, active FROM users WHERE LOWER(employee_code) = LOWER($1) LIMIT 1",
+        [raw]
+      );
+  return res.rows[0] || null;
+}
+
+async function acquireAdvisoryLock(client, lockKey) {
+  try {
+    await client.query("SELECT pg_advisory_xact_lock($1)", [lockKey]);
+  } catch (err) {
+    // In-memory test pool may not implement pg_advisory_xact_lock
+    if (!/not implemented|unsupported/i.test(err.message)) {
+      throw err;
+    }
+  }
+}
+
+async function listLedgerEntries(pool, filters = {}) {
+  const [ledgerRes, userMap, balances] = await Promise.all([
+    pool.query(
+      `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+              quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+              recorded_by, audit_ref, count_id, notes, created_at
+       FROM stock_ledger_entries
+       ORDER BY occurred_at DESC, id DESC`
+    ),
+    loadUserMap(pool),
+    computeBalances(pool)
+  ]);
+
+  let entries = ledgerRes.rows.map((row) => formatLedgerRow(row, userMap));
+
+  if (filters.movementType && filters.movementType !== "all") {
+    entries = entries.filter((e) => e.movementType === filters.movementType);
+  }
+  if (filters.cylinderStatus && filters.cylinderStatus !== "all") {
+    entries = entries.filter(
+      (e) =>
+        e.cylinderStatus === filters.cylinderStatus ||
+        e.fromCategory === filters.cylinderStatus ||
+        e.toCategory === filters.cylinderStatus
+    );
+  }
+  if (filters.employeeId && filters.employeeId !== "all") {
+    const target = String(filters.employeeId).trim().toLowerCase();
+    entries = entries.filter(
+      (e) =>
+        (e.relatedEmployeeId !== null && String(e.relatedEmployeeId) === target) ||
+        (e.relatedEmployeeCode && e.relatedEmployeeCode.toLowerCase() === target)
+    );
+  }
+  if (filters.dateFrom) {
+    entries = entries.filter((e) => e.occurredDateIst >= filters.dateFrom);
+  }
+  if (filters.dateTo) {
+    entries = entries.filter((e) => e.occurredDateIst <= filters.dateTo);
+  }
+  if (filters.search) {
+    const q = String(filters.search).trim().toLowerCase();
+    entries = entries.filter((e) => {
+      const hay = [
+        e.transactionId,
+        e.movementLabel,
+        e.cylinderStatus,
+        e.relatedEmployeeName || "",
+        e.relatedEmployeeCode || "",
+        e.recordedByName || "",
+        e.auditRef || "",
+        e.notes || ""
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  const employees = Array.from(userMap.values())
+    .filter((u) => u.active)
+    .map((u) => ({
+      id: Number(u.id),
+      employeeCode: u.employee_code,
+      name: u.name,
+      role: u.role
+    }));
+
+  return { entries, balances, employees };
+}
+
+async function recordLedgerMovement(pool, payload, actor) {
+  const movementType = String(payload.movementType || "").trim();
+  const rule = MOVEMENT_RULES[movementType];
+  if (!rule) {
+    return { status: 400, error: "Select a valid cylinder movement type." };
+  }
+
+  if (!rule.allowedRoles.includes(actor.role)) {
+    return {
+      status: 403,
+      error: `Only ${rule.allowedRoles.join(" or ")} can record ${rule.label.toLowerCase()}.`
+    };
+  }
+
+  const quantity = parsePositiveInt(payload.quantity);
+  if (quantity === null) {
+    return { status: 400, error: "Quantity must be a whole number greater than 0." };
+  }
+
+  const fromCategory =
+    payload.fromCategory !== undefined ? normalizeCategoryInput(payload.fromCategory) : rule.defaultFrom;
+  const toCategory =
+    payload.toCategory !== undefined ? normalizeCategoryInput(payload.toCategory) : rule.defaultTo;
+
+  if (!rule.allowedFrom.includes(fromCategory)) {
+    return { status: 400, error: `Invalid source category for ${rule.label}.` };
+  }
+  if (!rule.allowedTo.includes(toCategory)) {
+    return { status: 400, error: `Invalid destination category for ${rule.label}.` };
+  }
+  if (!fromCategory && !toCategory) {
+    return { status: 400, error: "Choose at least one stock category to decrease or increase." };
+  }
+  if (fromCategory && toCategory && fromCategory === toCategory) {
+    return { status: 400, error: "Source and destination categories must be different." };
+  }
+
+  const notes = String(payload.notes || payload.reason || "").trim();
+  if (rule.requiresReason && notes.length < 3) {
+    return { status: 400, error: `Enter a short reason or note (at least 3 characters) for ${rule.label}.` };
+  }
+
+  const idempotencyKey = payload.idempotencyKey ? String(payload.idempotencyKey).trim() : null;
+  if (idempotencyKey && idempotencyKey.length > 128) {
+    return { status: 400, error: "Idempotency key is too long." };
+  }
+
+  const occurredAt = payload.occurredAt ? new Date(payload.occurredAt) : new Date();
+  if (Number.isNaN(occurredAt.getTime())) {
+    return { status: 400, error: "Invalid movement timestamp." };
+  }
+
+  const countId = payload.countId !== undefined && payload.countId !== null && payload.countId !== ""
+    ? parsePositiveInt(payload.countId)
+    : null;
+  if (payload.countId !== undefined && payload.countId !== null && payload.countId !== "" && countId === null) {
+    return { status: 400, error: "Invalid physical count reference." };
+  }
+  if (countId !== null && movementType !== "approved_adjustment") {
+    return { status: 400, error: "Only an approved adjustment can resolve a physical stock count discrepancy." };
+  }
+
+  const relatedTripId = payload.relatedTripId ? String(payload.relatedTripId).trim() : null;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await acquireAdvisoryLock(client, 30301);
+
+    const userMap = await loadUserMap(client);
+
+    if (idempotencyKey) {
+      const existingRes = await client.query(
+        `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                recorded_by, audit_ref, count_id, notes, created_at
+         FROM stock_ledger_entries
+         WHERE idempotency_key = $1
+         LIMIT 1`,
+        [idempotencyKey]
+      );
+      if (existingRes.rows.length > 0) {
+        const balances = await computeBalances(client);
+        await client.query("COMMIT");
+        return {
+          status: 200,
+          duplicate: true,
+          entry: formatLedgerRow(existingRes.rows[0], userMap),
+          balances
+        };
+      }
+    }
+
+    let relatedEmployee = null;
+    if (payload.relatedEmployeeId !== undefined && payload.relatedEmployeeId !== null && payload.relatedEmployeeId !== "") {
+      relatedEmployee = await resolveEmployeeByIdentifier(client, payload.relatedEmployeeId);
+      if (!relatedEmployee) {
+        await client.query("ROLLBACK");
+        return { status: 400, error: "Selected employee was not found." };
+      }
+    }
+
+    if (rule.requiresEmployee) {
+      if (!relatedEmployee) {
+        await client.query("ROLLBACK");
+        return { status: 400, error: `Select a delivery agent for ${rule.label}.` };
+      }
+      if (!relatedEmployee.active) {
+        await client.query("ROLLBACK");
+        return { status: 400, error: "Cannot record a dispatch or return for an inactive employee." };
+      }
+      if (relatedEmployee.role !== "delivery") {
+        await client.query("ROLLBACK");
+        return { status: 400, error: "Selected employee must have the Delivery staff role." };
+      }
+    }
+
+    const balances = await computeBalances(client);
+    if (fromCategory && balances[fromCategory] - quantity < 0) {
+      await client.query("ROLLBACK");
+      return {
+        status: 400,
+        error: `Rejected: ${CATEGORY_LABELS[fromCategory] || fromCategory} has only ${balances[fromCategory]} cylinder(s), so removing ${quantity} would make the balance negative.`
+      };
+    }
+
+    let countRecord = null;
+    if (countId !== null) {
+      const countRes = await client.query(
+        `SELECT id, count_code, status
+         FROM physical_stock_counts
+         WHERE id = $1
+         LIMIT 1`,
+        [countId]
+      );
+      if (countRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return { status: 404, error: "Physical count record was not found." };
+      }
+      countRecord = countRes.rows[0];
+      if (countRecord.status !== "discrepancy_flagged") {
+        await client.query("ROLLBACK");
+        return { status: 400, error: "Selected physical count is not awaiting discrepancy resolution." };
+      }
+    }
+
+    const cylinderStatus = deriveCylinderStatus(fromCategory, toCategory);
+    const auditAction =
+      movementType === "opening_stock"
+        ? "stock_opening_recorded"
+        : movementType === "approved_adjustment"
+          ? "stock_adjustment_approved"
+          : "stock_movement_recorded";
+
+    const flowParts = [];
+    if (fromCategory) flowParts.push(`-${quantity} ${fromCategory}`);
+    if (toCategory) flowParts.push(`+${quantity} ${toCategory}`);
+    const flowText = flowParts.join(" -> ");
+
+    const auditRow = await insertAuditLog(client, {
+      actor,
+      action: auditAction,
+      entity: countRecord ? countRecord.count_code : "STOCK_LEDGER",
+      oldValue: fromCategory ? `${CATEGORY_LABELS[fromCategory]}: ${balances[fromCategory]}` : "None",
+      newValue: `${rule.label}: ${flowText}${notes ? ` (${notes})` : ""}`,
+      summary: `${actor.name} recorded ${rule.label.toLowerCase()} (${flowText})${
+        relatedEmployee ? ` for ${relatedEmployee.name} (${relatedEmployee.employee_code})` : ""
+      }.`
+    });
+    const auditRef = auditRow.entry_code || `AUD-${String(Number(auditRow.id)).padStart(4, "0")}`;
+
+    const insertRes = await client.query(
+      `INSERT INTO stock_ledger_entries (
+         transaction_id, movement_type, cylinder_status, from_category, to_category,
+         quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+         recorded_by, audit_ref, count_id, notes, idempotency_key
+       )
+       VALUES ('', $1, $2, $3, $4, $5, $6, $7, $8, 'confirmed', $9, $10, $11, $12, $13)
+       RETURNING id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                 quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                 recorded_by, audit_ref, count_id, notes, created_at`,
+      [
+        movementType,
+        cylinderStatus,
+        fromCategory,
+        toCategory,
+        quantity,
+        occurredAt.toISOString(),
+        relatedEmployee ? Number(relatedEmployee.id) : null,
+        relatedTripId,
+        Number(actor.id),
+        auditRef,
+        countId,
+        notes,
+        idempotencyKey
+      ]
+    );
+
+    if (countRecord) {
+      await client.query(
+        `UPDATE physical_stock_counts
+         SET status = 'resolved',
+             resolved_by = $1,
+             resolved_at = NOW(),
+             resolution_note = $2
+         WHERE id = $3`,
+        [Number(actor.id), notes, countRecord.id]
+      );
+    }
+
+    const updatedBalances = await computeBalances(client);
+    await client.query("COMMIT");
+
+    return {
+      status: 201,
+      duplicate: false,
+      entry: formatLedgerRow(insertRes.rows[0], userMap),
+      balances: updatedBalances
+    };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function listPhysicalCounts(pool, dateParam) {
+  const [countsRes, userMap, balances] = await Promise.all([
+    pool.query(
+      `SELECT id, count_code, count_type, count_date, counted_at, counted_by,
+              system_full, system_empty, system_damaged,
+              system_missing_disputed, system_at_filling_plant, system_with_agents,
+              physical_full, physical_empty, physical_damaged,
+              discrepancy_full, discrepancy_empty, discrepancy_damaged,
+              status, notes, resolved_by, resolved_at, resolution_note
+       FROM physical_stock_counts
+       ORDER BY count_date DESC, counted_at DESC, id DESC`
+    ),
+    loadUserMap(pool),
+    computeBalances(pool)
+  ]);
+
+  const counts = countsRes.rows.map((row) => formatCountRow(row, userMap));
+  const breakdownDate =
+    dateParam ||
+    (counts.find((c) => c.status === "discrepancy_flagged") || {}).countDate ||
+    getIstDateString();
+  const agentBreakdown = await computeAgentBreakdown(pool, breakdownDate);
+
+  return {
+    counts,
+    balances,
+    agentBreakdown
+  };
+}
+
+async function recordPhysicalCount(pool, payload, actor) {
+  if (!["admin", "godown_manager"].includes(actor.role)) {
+    return { status: 403, error: "Only the godown manager or admin can record physical stock counts." };
+  }
+
+  const countType = String(payload.countType || "").trim();
+  if (!["opening", "closing"].includes(countType)) {
+    return { status: 400, error: "Count type must be opening (start of day) or closing (end of day)." };
+  }
+
+  const countDate = payload.countDate ? String(payload.countDate).trim() : getIstDateString();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(countDate)) {
+    return { status: 400, error: "Count date must be formatted as YYYY-MM-DD." };
+  }
+
+  const physicalFull = parseNonNegativeInt(payload.physicalFull);
+  const physicalEmpty = parseNonNegativeInt(payload.physicalEmpty);
+  const physicalDamaged = parseNonNegativeInt(payload.physicalDamaged);
+  if (physicalFull === null || physicalEmpty === null || physicalDamaged === null) {
+    return { status: 400, error: "Physical counts for full, empty, and damaged must be 0 or greater." };
+  }
+
+  const notes = String(payload.notes || "").trim();
+  const idempotencyKey = payload.idempotencyKey ? String(payload.idempotencyKey).trim() : null;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await acquireAdvisoryLock(client, 30302);
+
+    const userMap = await loadUserMap(client);
+
+    if (idempotencyKey) {
+      const existingRes = await client.query(
+        `SELECT id, count_code, count_type, count_date, counted_at, counted_by,
+                system_full, system_empty, system_damaged,
+                system_missing_disputed, system_at_filling_plant, system_with_agents,
+                physical_full, physical_empty, physical_damaged,
+                discrepancy_full, discrepancy_empty, discrepancy_damaged,
+                status, notes, resolved_by, resolved_at, resolution_note
+         FROM physical_stock_counts
+         WHERE idempotency_key = $1
+         LIMIT 1`,
+        [idempotencyKey]
+      );
+      if (existingRes.rows.length > 0) {
+        const count = formatCountRow(existingRes.rows[0], userMap);
+        const agentBreakdown = await computeAgentBreakdown(client, count.countDate);
+        await client.query("COMMIT");
+        return { status: 200, duplicate: true, count, agentBreakdown };
+      }
+    }
+
+    const system = await computeBalances(client);
+    const discrepancyFull = physicalFull - system.full;
+    const discrepancyEmpty = physicalEmpty - system.empty;
+    const discrepancyDamaged = physicalDamaged - system.damaged;
+    const isMatched = discrepancyFull === 0 && discrepancyEmpty === 0 && discrepancyDamaged === 0;
+    const status = isMatched ? "matched" : "discrepancy_flagged";
+
+    const insertRes = await client.query(
+      `INSERT INTO physical_stock_counts (
+         count_code, count_type, count_date, counted_by,
+         system_full, system_empty, system_damaged,
+         system_missing_disputed, system_at_filling_plant, system_with_agents,
+         physical_full, physical_empty, physical_damaged,
+         discrepancy_full, discrepancy_empty, discrepancy_damaged,
+         status, notes, idempotency_key
+       )
+       VALUES ('', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+       RETURNING id, count_code, count_type, count_date, counted_at, counted_by,
+                 system_full, system_empty, system_damaged,
+                 system_missing_disputed, system_at_filling_plant, system_with_agents,
+                 physical_full, physical_empty, physical_damaged,
+                 discrepancy_full, discrepancy_empty, discrepancy_damaged,
+                 status, notes, resolved_by, resolved_at, resolution_note`,
+      [
+        countType,
+        countDate,
+        Number(actor.id),
+        system.full,
+        system.empty,
+        system.damaged,
+        system.missing_disputed,
+        system.at_filling_plant,
+        system.with_agents,
+        physicalFull,
+        physicalEmpty,
+        physicalDamaged,
+        discrepancyFull,
+        discrepancyEmpty,
+        discrepancyDamaged,
+        status,
+        notes,
+        idempotencyKey
+      ]
+    );
+
+    const count = formatCountRow(insertRes.rows[0], userMap);
+    const diffText = `Full ${discrepancyFull >= 0 ? "+" : ""}${discrepancyFull}, Empty ${discrepancyEmpty >= 0 ? "+" : ""}${discrepancyEmpty}, Damaged ${discrepancyDamaged >= 0 ? "+" : ""}${discrepancyDamaged}`;
+
+    await insertAuditLog(client, {
+      actor,
+      action: isMatched ? "stock_count_recorded" : "stock_discrepancy_flagged",
+      entity: count.countCode,
+      oldValue: `System: ${system.full} full, ${system.empty} empty, ${system.damaged} damaged`,
+      newValue: `Physical (${countType} ${countDate}): ${physicalFull} full, ${physicalEmpty} empty, ${physicalDamaged} damaged (${isMatched ? "Matched" : `Discrepancy: ${diffText}`})`,
+      summary: `${actor.name} recorded ${countType} physical count ${count.countCode} for ${countDate}: ${isMatched ? "matched system balance" : `flagged discrepancy (${diffText})`}.`
+    });
+
+    const agentBreakdown = await computeAgentBreakdown(client, countDate);
+    await client.query("COMMIT");
+
+    return {
+      status: 201,
+      duplicate: false,
+      count,
+      agentBreakdown
+    };
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = {
+  CATEGORIES,
+  CATEGORY_LABELS,
+  MOVEMENT_RULES,
+  computeBalances,
+  computeTodaySummary,
+  computeAgentBreakdown,
+  listLedgerEntries,
+  recordLedgerMovement,
+  listPhysicalCounts,
+  recordPhysicalCount
+};

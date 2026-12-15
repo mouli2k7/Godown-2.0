@@ -11,6 +11,7 @@ const { createDashboardRouter } = require("./routes/dashboard");
 const { createEmployeesRouter } = require("./routes/employees");
 const { createAttendanceRouter } = require("./routes/attendance");
 const { createScannerRouter } = require("./routes/scanner");
+const { createStockRouter } = require("./routes/stock");
 const { createScannerAdapter } = require("./services/scannerAdapter");
 
 function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
@@ -42,6 +43,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   app.use("/api/scanner", createScannerRouter({ scannerAdapter }));
   app.use("/api/employees", createEmployeesRouter({ pool, config, scannerAdapter }));
   app.use("/api/attendance", createAttendanceRouter({ pool, scannerAdapter }));
+  app.use("/api/stock", createStockRouter({ pool }));
   app.use("/api/audit-log", createAuditRouter({ pool }));
   app.use("/api/dashboard", createDashboardRouter({ pool }));
 
@@ -109,6 +111,18 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   app.get("/pages/attendance.html", requireAuth, (req, res) => {
     res.sendFile(path.join(projectRoot, "pages", "attendance.html"));
+  });
+
+  app.get("/pages/stock.html", requireRole("admin", "godown_manager", "godown"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "stock.html"));
+  });
+
+  app.get("/pages/stock-ledger.html", requireRole("admin", "godown_manager", "godown"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "stock-ledger.html"));
+  });
+
+  app.get("/pages/stock-count.html", requireRole("admin", "godown_manager", "godown"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "stock-count.html"));
   });
 
   app.get("/pages/audit-log.html", requireRole("admin"), (req, res) => {

@@ -8,6 +8,7 @@
     "start": "node backend/src/server.js",
     "migrate": "node backend/scripts/migrate.js",
     "seed": "node backend/scripts/seed.js",
+    "seed:demo": "node backend/scripts/seed-demo.js",
     "cleanup:simulator": "node backend/scripts/cleanup-simulator.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
