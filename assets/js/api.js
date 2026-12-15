@@ -1446,6 +1446,7 @@
       trip.deliveredCount = delivered;
       trip.tripDurationMinutes = Math.max(0, Math.round((new Date(trip.returnAt).getTime() - new Date(trip.dispatchAt).getTime()) / 60000));
       trip.returnExceptionNote = payload.returnExceptionNote || "";
+      trip.undeliveredReason = fullBack > 0 ? (payload.undeliveredReason || "") : "";
       trip.returnConfirmationStatus = "confirmed";
       trip.returnConfirmedAt = trip.returnAt;
       trip.returnConfirmedByName = payload.manualConfirm ? (actor ? actor.name : "Admin") : trip.deliveryAgentName;

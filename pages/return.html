@@ -72,6 +72,8 @@
         var selectedTrip = null;
         var emptyReturned = 0;
         var fullReturnedUndelivered = 0;
+        var undeliveredReasonChoice = "";
+        var undeliveredReasonOther = "";
         var exceptionNote = "";
         var inReview = false;
         var completedTrip = null;
@@ -98,6 +100,14 @@
             }
             render();
           });
+        }
+
+        function getResolvedUndeliveredReason() {
+          if (Number(fullReturnedUndelivered) <= 0) return "";
+          if (undeliveredReasonChoice === "Other") {
+            return undeliveredReasonOther.trim() ? "Other: " + undeliveredReasonOther.trim() : "Other";
+          }
+          return undeliveredReasonChoice;
         }
 
         function render() {
@@ -176,6 +186,9 @@
               '<div class="review-row"><span class="review-label">Delivery agent</span><span class="review-value">' + esc(selectedTrip.deliveryAgentName) + "</span></div>" +
               '<div class="review-row"><span class="review-label">Full dispatched</span><span class="review-value tabular-nums">' + Number(selectedTrip.fullDispatched) + "</span></div>" +
               '<div class="review-row"><span class="review-label">Full returned undelivered</span><span class="review-value">' + ui.renderCylinderChip("full", Number(fullReturnedUndelivered) + " Full back") + "</span></div>" +
+              (getResolvedUndeliveredReason()
+                ? '<div class="review-row"><span class="review-label">Undelivered reason</span><span class="review-value">' + esc(getResolvedUndeliveredReason()) + "</span></div>"
+                : "") +
               '<div class="review-row"><span class="review-label">Delivered (calculated)</span><span class="review-value tabular-nums"><strong>' + delivered + "</strong></span></div>" +
               '<div class="review-row"><span class="review-label">Empties returned</span><span class="review-value">' + ui.renderCylinderChip("empty", Number(emptyReturned) + " Empty") + "</span></div>" +
               (isMismatch
@@ -223,6 +236,22 @@
               '<button type="button" id="ret-full-minus" class="btn btn-secondary stepper-btn" aria-label="Decrease undelivered full">-</button>' +
               '<input id="ret-full-input" class="stepper-input tabular-nums" type="number" min="0" max="' + Number(selectedTrip.fullDispatched) + '" step="1" value="' + Number(fullReturnedUndelivered) + '">' +
               '<button type="button" id="ret-full-plus" class="btn btn-secondary stepper-btn" aria-label="Increase undelivered full">+</button>' +
+              "</div>" +
+              '<div id="ret-undelivered-reason-wrap" class="' + (Number(fullReturnedUndelivered) > 0 ? "stack-2" : "is-hidden") + '" style="margin-top:var(--space-2);">' +
+              '<div class="field">' +
+              '<label class="field-label" for="ret-undelivered-select">Reason for undelivered cylinders (optional)</label>' +
+              '<select id="ret-undelivered-select" class="field-control">' +
+              '<option value=""' + (undeliveredReasonChoice === "" ? " selected" : "") + ">Not specified</option>" +
+              '<option value="Customer not available"' + (undeliveredReasonChoice === "Customer not available" ? " selected" : "") + ">Customer not available</option>" +
+              '<option value="Had to come back"' + (undeliveredReasonChoice === "Had to come back" ? " selected" : "") + ">Had to come back</option>" +
+              '<option value="Ran out of time"' + (undeliveredReasonChoice === "Ran out of time" ? " selected" : "") + ">Ran out of time</option>" +
+              '<option value="Other"' + (undeliveredReasonChoice === "Other" ? " selected" : "") + ">Other (add note)</option>" +
+              "</select>" +
+              "</div>" +
+              '<div id="ret-undelivered-other-wrap" class="field' + (undeliveredReasonChoice === "Other" ? "" : " is-hidden") + '">' +
+              '<label class="field-label" for="ret-undelivered-other">Other reason note (optional)</label>' +
+              '<input id="ret-undelivered-other" class="field-control" type="text" maxlength="160" value="' + esc(undeliveredReasonOther) + '" placeholder="Short note for undelivered cylinders">' +
+              "</div>" +
               "</div>" +
               "</div>" +
               '<div class="panel stack-2" style="max-width:36rem;">' +
@@ -289,6 +318,8 @@
               inReview = false;
               emptyReturned = 0;
               fullReturnedUndelivered = 0;
+              undeliveredReasonChoice = "";
+              undeliveredReasonOther = "";
               exceptionNote = "";
               returnKey = makeKey();
               loadAll();
@@ -302,6 +333,8 @@
               if (selectedTrip) {
                 emptyReturned = Number(selectedTrip.fullDispatched);
                 fullReturnedUndelivered = 0;
+                undeliveredReasonChoice = "";
+                undeliveredReasonOther = "";
                 exceptionNote = "";
                 inReview = false;
                 returnKey = makeKey();
@@ -326,6 +359,10 @@
             var del = Number(selectedTrip.fullDispatched) - fullReturnedUndelivered;
             var delEl = document.getElementById("ret-delivered-val");
             if (delEl) delEl.textContent = String(del);
+            var undelWrap = document.getElementById("ret-undelivered-reason-wrap");
+            if (undelWrap) {
+              undelWrap.className = fullReturnedUndelivered > 0 ? "stack-2" : "is-hidden";
+            }
             var excWrap = document.getElementById("ret-exception-wrap");
             if (excWrap) {
               if (emptyReturned !== del) {
@@ -358,6 +395,25 @@
             });
             emptyInput.addEventListener("input", syncLiveCalc);
             fullInput.addEventListener("input", syncLiveCalc);
+          }
+
+          var undelSelect = document.getElementById("ret-undelivered-select");
+          var undelOtherWrap = document.getElementById("ret-undelivered-other-wrap");
+          var undelOtherInput = document.getElementById("ret-undelivered-other");
+          if (undelSelect) {
+            undelSelect.addEventListener("change", function () {
+              undeliveredReasonChoice = undelSelect.value;
+              if (undelOtherWrap) {
+                undelOtherWrap.className = undeliveredReasonChoice === "Other" ? "field" : "field is-hidden";
+              }
+              returnKey = makeKey();
+            });
+          }
+          if (undelOtherInput) {
+            undelOtherInput.addEventListener("input", function () {
+              undeliveredReasonOther = undelOtherInput.value;
+              returnKey = makeKey();
+            });
           }
 
           var noteInput = document.getElementById("ret-exception-note");
@@ -422,6 +478,7 @@
             var payload = Object.assign({
               emptyReturned: emptyReturned,
               fullReturnedUndelivered: fullReturnedUndelivered,
+              undeliveredReason: getResolvedUndeliveredReason(),
               returnExceptionNote: exceptionNote,
               idempotencyKey: returnKey
             }, extra || {});

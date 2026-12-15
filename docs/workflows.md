@@ -49,7 +49,7 @@ flowchart LR
 
 - **Current manual dispatch/return recording:** **TBD**.
 - **Who may create entries:** *Original: TBD.* **Phase 4 default (pending owner confirmation):** `admin`, `godown_manager`, and `godown` staff (delivery agent fingerprint still required on every confirmation).
-- **Multiple trips per agent per day:** *Original: TBD.* **Phase 4 default (pending owner confirmation):** One active (`pending` or `open`) trip per delivery agent at a time; multiple completed trips per day are allowed one after another.
+- **Multiple trips per agent per day:** *Original: TBD.* **Owner decision:** An agent returns from a trip before starting the next one. One open trip per agent at a time, many trips a day, one after another. Full cylinders returned undelivered go back into godown full stock and can be dispatched again, to any agent, on a later trip.
 - **Failed fingerprint scan during dispatch/return:** Displays `"Not confirmed. Nothing was saved."` and leaves stock unchanged. **Phase 4 default (pending owner confirmation):** `admin` may confirm manually with a written reason (logged to `audit_log`).
 - **Customer orders / order assignment:** **TBD** (not implemented in Phase 4).
 

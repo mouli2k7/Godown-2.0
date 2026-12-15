@@ -113,6 +113,9 @@
               '<div class="review-row"><span class="review-label">Dispatch time</span><span class="review-value tabular-nums">' + esc(t.dispatchAt ? ui.formatIstTimestamp(t.dispatchAt) : "Not confirmed") + "</span></div>" +
               '<div class="review-row"><span class="review-label">Dispatch verification</span><span class="review-value">' + esc(t.dispatchVerificationMethod || "pending") + (t.dispatchManualReason ? " (" + esc(t.dispatchManualReason) + ")" : "") + "</span></div>" +
               '<div class="review-row"><span class="review-label">Return time</span><span class="review-value tabular-nums">' + esc(t.returnAt ? ui.formatIstTimestamp(t.returnAt) : "Not returned yet") + "</span></div>" +
+              (t.undeliveredReason
+                ? '<div class="review-row"><span class="review-label">Undelivered reason</span><span class="review-value">' + esc(t.undeliveredReason) + "</span></div>"
+                : "") +
               '<div class="review-row"><span class="review-label">Trip duration</span><span class="review-value tabular-nums">' + esc(t.tripDurationMinutes !== null ? ui.formatDuration(t.tripDurationMinutes) : "—") + "</span></div>" +
               '<div class="review-row"><span class="review-label">Return verification</span><span class="review-value">' + esc(t.returnVerificationMethod || "—") + (t.returnManualReason ? " (" + esc(t.returnManualReason) + ")" : "") + "</span></div>" +
               "</div>" +

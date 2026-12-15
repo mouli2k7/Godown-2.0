@@ -175,6 +175,16 @@ function createPhase4InMemoryPool() {
     if (/SELECT from_category, to_category, quantity FROM stock_ledger_entries/i.test(normalized)) {
       return { rows: stockLedger.filter((r) => r.confirmation_status === "confirmed") };
     }
+    if (/SELECT movement_type, quantity, occurred_at, related_employee_id FROM stock_ledger_entries/i.test(normalized)) {
+      return {
+        rows: stockLedger.filter(
+          (r) =>
+            r.confirmation_status === "confirmed" &&
+            r.related_employee_id !== null &&
+            ["dispatch_out", "return_full_undelivered", "return_empty"].includes(r.movement_type)
+        )
+      };
+    }
     if (/SELECT movement_type, quantity, occurred_at FROM stock_ledger_entries/i.test(normalized)) {
       return { rows: stockLedger.filter((r) => r.confirmation_status === "confirmed") };
     }
@@ -270,6 +280,7 @@ function createPhase4InMemoryPool() {
         return_confirmed_by: null,
         return_confirmed_at: null,
         return_exception_note: "",
+        undelivered_reason: "",
         return_full_ledger_entry_id: null,
         return_empty_ledger_entry_id: null,
         return_idempotency_key: null,
@@ -300,7 +311,7 @@ function createPhase4InMemoryPool() {
       return { rows: [t] };
     }
     if (/UPDATE trips SET status = \$1, return_at = \$2/i.test(normalized)) {
-      const [status, return_at, empty_returned, full_returned_undelivered, delivered_count, trip_duration_minutes, return_recorded_by, return_verification_method, return_manual_reason, return_confirmed_by, return_exception_note, return_full_ledger_entry_id, return_empty_ledger_entry_id, return_idempotency_key, id] = params;
+      const [status, return_at, empty_returned, full_returned_undelivered, delivered_count, trip_duration_minutes, return_recorded_by, return_verification_method, return_manual_reason, return_confirmed_by, return_exception_note, undelivered_reason, return_full_ledger_entry_id, return_empty_ledger_entry_id, return_idempotency_key, id] = params;
       const t = trips.find((row) => row.id === Number(id));
       t.status = status;
       t.return_at = return_at;
@@ -315,6 +326,7 @@ function createPhase4InMemoryPool() {
       t.return_manual_reason = return_manual_reason;
       t.return_confirmed_by = return_confirmed_by;
       t.return_exception_note = return_exception_note;
+      t.undelivered_reason = undelivered_reason;
       t.return_full_ledger_entry_id = return_full_ledger_entry_id;
       t.return_empty_ledger_entry_id = return_empty_ledger_entry_id;
       t.return_idempotency_key = return_idempotency_key;
@@ -598,5 +610,105 @@ describe("Phase 4: Delivery Trips and Fingerprint Confirmation", () => {
     assert.equal(excReturn.status, 200);
     assert.equal(excReturn.body.trip.status, "returned_with_exception");
     assert.equal(excReturn.body.trip.deliveredCount, 3);
+  });
+
+  it("supports sequential trips per day for the same agent, refuses a second dispatch while open, returns undelivered full to stock, and totals 9 out / 2 back -> 7 delivered", async () => {
+    const adminAgent = request.agent(simApp);
+    await adminAgent.post("/api/auth/login").send({ username: "admin", password: "AdminPassword123" });
+
+    // Create a fresh delivery agent for a clean day total
+    const agent3 = (
+      await adminAgent.post("/api/users").send({
+        name: "Kiran Varma",
+        username: "delivery3",
+        password: "DeliveryPassword1",
+        role: "delivery"
+      })
+    ).body.employee;
+    await adminAgent.post(`/api/employees/${agent3.id}/fingers`).send({ fingerPosition: "thumb", outcome: "success" });
+
+    const godownSession = request.agent(simApp);
+    await godownSession.post("/api/auth/login").send({ username: "godown1", password: "GodownPassword1" });
+
+    const startingFull = (await godownSession.get("/api/stock/balances")).body.balances.full;
+
+    // Trip 1: 5 full out
+    const t1Pending = await godownSession.post("/api/trips/dispatch-pending").send({
+      deliveryAgentId: agent3.id,
+      fullDispatched: 5,
+      idempotencyKey: "seq-t1-pending"
+    });
+    assert.equal(t1Pending.status, 201);
+    const t1Id = t1Pending.body.trip.id;
+
+    const t1Confirm = await godownSession.post(`/api/trips/${t1Id}/confirm-dispatch`).send({
+      scannedEmployeeId: agent3.employeeCode,
+      outcome: "success",
+      idempotencyKey: "seq-t1-confirm"
+    });
+    assert.equal(t1Confirm.status, 200);
+    assert.equal(t1Confirm.body.balances.full, startingFull - 5);
+
+    // Refuse second dispatch while Trip 1 is still open
+    const refusedSecond = await godownSession.post("/api/trips/dispatch-pending").send({
+      deliveryAgentId: agent3.id,
+      fullDispatched: 4
+    });
+    assert.equal(refusedSecond.status, 409);
+
+    // Trip 1 return: 2 returned undelivered (with optional reason), 3 empties back -> 3 delivered
+    const t1Return = await godownSession.post(`/api/trips/${t1Id}/confirm-return`).send({
+      emptyReturned: 3,
+      fullReturnedUndelivered: 2,
+      undeliveredReason: "Customer not available",
+      scannedEmployeeId: agent3.employeeCode,
+      outcome: "success",
+      idempotencyKey: "seq-t1-return"
+    });
+    assert.equal(t1Return.status, 200);
+    assert.equal(t1Return.body.trip.deliveredCount, 3);
+    assert.equal(t1Return.body.trip.undeliveredReason, "Customer not available");
+    assert.equal(t1Return.body.balances.full, startingFull - 5 + 2); // -3 so far
+
+    // Trip 2 (same day, after Trip 1 returned): 4 full out, 0 returned undelivered -> 4 delivered
+    const t2Pending = await godownSession.post("/api/trips/dispatch-pending").send({
+      deliveryAgentId: agent3.id,
+      fullDispatched: 4,
+      idempotencyKey: "seq-t2-pending"
+    });
+    assert.equal(t2Pending.status, 201);
+    const t2Id = t2Pending.body.trip.id;
+
+    const t2Confirm = await godownSession.post(`/api/trips/${t2Id}/confirm-dispatch`).send({
+      scannedEmployeeId: agent3.employeeCode,
+      outcome: "success",
+      idempotencyKey: "seq-t2-confirm"
+    });
+    assert.equal(t2Confirm.status, 200);
+    assert.equal(t2Confirm.body.balances.full, startingFull - 5 + 2 - 4); // net -7
+
+    const t2Return = await godownSession.post(`/api/trips/${t2Id}/confirm-return`).send({
+      emptyReturned: 4,
+      fullReturnedUndelivered: 0,
+      scannedEmployeeId: agent3.employeeCode,
+      outcome: "success",
+      idempotencyKey: "seq-t2-return"
+    });
+    assert.equal(t2Return.status, 200);
+    assert.equal(t2Return.body.trip.deliveredCount, 4);
+    assert.equal(t2Return.body.trip.undeliveredReason, "");
+
+    // Verify full stock net change = -5 + 2 - 4 = -7
+    const finalFull = (await godownSession.get("/api/stock/balances")).body.balances.full;
+    assert.equal(finalFull - startingFull, -7);
+
+    // Verify agent's day totals from ledger breakdown: dispatched 9, returned undelivered 2, net taken / delivered 7
+    const breakdown = (await godownSession.get("/api/stock/discrepancy-breakdown")).body;
+    const agentTotals = breakdown.agents.find((a) => a.employeeCode === agent3.employeeCode);
+    assert.ok(agentTotals);
+    assert.equal(agentTotals.dispatched, 9);
+    assert.equal(agentTotals.returnedUndelivered, 2);
+    assert.equal(agentTotals.dispatched - agentTotals.returnedUndelivered, 7);
+    assert.equal(agentTotals.delivered, 7);
   });
 });

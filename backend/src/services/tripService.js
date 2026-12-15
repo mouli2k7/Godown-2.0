@@ -68,6 +68,7 @@ function formatTripRow(row, userMap) {
     returnConfirmedByName: returnConfirmer ? returnConfirmer.name : null,
     returnConfirmedAt: row.return_confirmed_at || null,
     returnExceptionNote: row.return_exception_note || "",
+    undeliveredReason: row.undelivered_reason || "",
     returnFullLedgerEntryId: row.return_full_ledger_entry_id ? Number(row.return_full_ledger_entry_id) : null,
     returnEmptyLedgerEntryId: row.return_empty_ledger_entry_id ? Number(row.return_empty_ledger_entry_id) : null,
     status: row.status,
@@ -690,6 +691,8 @@ async function confirmReturn(pool, scannerAdapter, idParam, payload, actor) {
   }
 
   const exceptionNote = String(payload.returnExceptionNote || payload.notes || "").trim();
+  const rawUndeliveredReason = String(payload.undeliveredReason || "").trim().slice(0, 200);
+  const undeliveredReason = fullReturnedUndelivered > 0 ? rawUndeliveredReason : "";
   const idempotencyKey = payload.idempotencyKey ? String(payload.idempotencyKey).trim() : null;
 
   const client = await pool.connect();
@@ -771,7 +774,7 @@ async function confirmReturn(pool, scannerAdapter, idParam, payload, actor) {
       action: isException ? "trip_return_exception" : "trip_return_confirmed",
       entity: tripCode,
       oldValue: `Open trip (${fullDispatched} full out)`,
-      newValue: `${isException ? "Returned with exception" : "Returned"}: ${deliveredCount} delivered, ${fullReturnedUndelivered} full back, ${emptyReturned} empties back (${verSummary})${exceptionNote ? ` · Note: ${exceptionNote}` : ""}`,
+      newValue: `${isException ? "Returned with exception" : "Returned"}: ${deliveredCount} delivered, ${fullReturnedUndelivered} full back, ${emptyReturned} empties back (${verSummary})${undeliveredReason ? ` · Undelivered reason: ${undeliveredReason}` : ""}${exceptionNote ? ` · Note: ${exceptionNote}` : ""}`,
       summary: `${actor.name} confirmed return for ${tripCode} (${agent ? agent.name : "agent"}): ${deliveredCount} delivered, ${emptyReturned} empties returned.`
     });
     const auditRef = auditRow.entry_code || `AUD-${String(Number(auditRow.id)).padStart(4, "0")}`;
@@ -788,7 +791,7 @@ async function confirmReturn(pool, scannerAdapter, idParam, payload, actor) {
         relatedTripId: tripCode,
         recordedBy: Number(actor.id),
         auditRef,
-        notes: `Trip ${tripCode} undelivered full returned (${verSummary})`,
+        notes: `Trip ${tripCode} undelivered full returned (${verSummary})${undeliveredReason ? ` · ${undeliveredReason}` : ""}`,
         idempotencyKey: idempotencyKey ? `${idempotencyKey}:full` : null
       });
       returnFullLedgerId = Number(fullEntry.id);
@@ -850,10 +853,11 @@ async function confirmReturn(pool, scannerAdapter, idParam, payload, actor) {
            return_confirmed_by = $10,
            return_confirmed_at = $2,
            return_exception_note = $11,
-           return_full_ledger_entry_id = $12,
-           return_empty_ledger_entry_id = $13,
-           return_idempotency_key = $14
-       WHERE id = $15
+           undelivered_reason = $12,
+           return_full_ledger_entry_id = $13,
+           return_empty_ledger_entry_id = $14,
+           return_idempotency_key = $15
+       WHERE id = $16
        RETURNING *`,
       [
         finalStatus,
@@ -867,6 +871,7 @@ async function confirmReturn(pool, scannerAdapter, idParam, payload, actor) {
         ver.manualReason || "",
         ver.confirmedBy,
         exceptionNote,
+        undeliveredReason,
         returnFullLedgerId,
         returnEmptyLedgerId,
         idempotencyKey,

@@ -44,7 +44,7 @@
 - **Confirm proposed roles & permissions:** Owner confirmation needed for adding the `Godown manager` role and allowing `Office staff` to enter manual attendance for others on scanner failure.
 - **Dispatch and return creation (Phase 4):** *Original: TBD.* **Default enforced (pending owner confirmation):** `admin`, `godown_manager`, and `godown` staff can create dispatches and returns; every dispatch and return requires the delivery agent's fingerprint (or admin manual confirmation with a written reason).
 - **Dispatch/return failed fingerprint scan (Phase 4):** *Original: TBD.* **Default enforced:** Failed scans show `"Not confirmed. Nothing was saved."` and leave stock unchanged; `admin` may confirm manually with a written reason (logged to `audit_log`).
-- **One active trip per agent (Phase 4):** *Original multiple-trip rules: TBD.* **Default enforced (pending owner confirmation):** One `pending` or `open` trip per delivery agent at a time; multiple completed trips per day are allowed one after another.
+- **One active trip per agent (Phase 4):** *Original multiple-trip rules: TBD.* **Owner decision:** An agent returns from a trip before starting the next one (one `pending` or `open` trip per delivery agent at a time; many trips a day, one after another; full cylinders returned undelivered go back into godown full stock and can be dispatched again to any agent).
 - **Assigned customer orders (Phase 4):** **TBD** (not built yet).
 - **Daily dashboard limited view (Phase 6):** Admin only initially; whether Godown staff or Godown manager receive a limited view later is **TBD**.
 
