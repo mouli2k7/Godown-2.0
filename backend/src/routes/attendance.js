@@ -1,5 +1,6 @@
 const express = require("express");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireTrustedKiosk } = require("../middleware/kiosk");
 const { insertAuditLog } = require("../services/auditService");
 const { findUserByParam } = require("../services/userService");
 const { getIstDateString, formatIstDateTime, formatDateOnly } = require("../utils/dateIst");
@@ -110,8 +111,9 @@ const ATTENDANCE_BASE_SELECT = `
   LEFT JOIN users rev ON rev.id = ar.reviewed_by
 `;
 
-function createAttendanceRouter({ pool, scannerAdapter }) {
+function createAttendanceRouter({ pool, config, scannerAdapter }) {
   const router = express.Router();
+  const requireAttendanceKiosk = requireTrustedKiosk({ pool, config, scope: "attendance" });
 
   router.get("/", requireAuth, async (req, res, next) => {
     try {
@@ -188,7 +190,7 @@ function createAttendanceRouter({ pool, scannerAdapter }) {
     }
   });
 
-  router.post("/scan", requireRole("admin", "office"), async (req, res, next) => {
+  router.post("/scan", requireRole("admin", "office"), requireAttendanceKiosk, async (req, res, next) => {
     const employeeId = String(req.body.employeeId || "").trim();
     const fingerPosition = req.body.fingerPosition
       ? String(req.body.fingerPosition).trim().toLowerCase()

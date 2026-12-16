@@ -1,5 +1,6 @@
 const express = require("express");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { requireTrustedKiosk } = require("../middleware/kiosk");
 const {
   listDeliveryAgentsForDispatch,
   listTrips,
@@ -10,10 +11,11 @@ const {
   confirmReturn
 } = require("../services/tripService");
 
-function createTripsRouter({ pool, scannerAdapter }) {
+function createTripsRouter({ pool, config, scannerAdapter }) {
   const router = express.Router();
   const canOperateTrips = requireRole("admin", "godown_manager", "godown");
   const canViewTrips = requireRole("admin", "godown_manager", "godown", "delivery", "office");
+  const requireGodownKiosk = requireTrustedKiosk({ pool, config, scope: "godown" });
 
   router.get("/agents", canOperateTrips, async (req, res, next) => {
     try {
@@ -78,7 +80,7 @@ function createTripsRouter({ pool, scannerAdapter }) {
     }
   });
 
-  router.post("/:id/confirm-dispatch", canOperateTrips, async (req, res, next) => {
+  router.post("/:id/confirm-dispatch", canOperateTrips, requireGodownKiosk, async (req, res, next) => {
     try {
       const result = await confirmDispatch(pool, scannerAdapter, req.params.id, req.body || {}, req.user);
       if (result.error) {
@@ -107,7 +109,7 @@ function createTripsRouter({ pool, scannerAdapter }) {
     }
   });
 
-  router.post("/:id/confirm-return", canOperateTrips, async (req, res, next) => {
+  router.post("/:id/confirm-return", canOperateTrips, requireGodownKiosk, async (req, res, next) => {
     try {
       const result = await confirmReturn(pool, scannerAdapter, req.params.id, req.body || {}, req.user);
       if (result.error) {

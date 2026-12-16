@@ -45,6 +45,18 @@ function getConfig(overrides = {}) {
   const trustProxy = parseTrustProxy(
     overrides.trustProxy !== undefined ? overrides.trustProxy : process.env.TRUST_PROXY
   );
+  const isProduction = (overrides.nodeEnv || process.env.NODE_ENV) === "production";
+  const requireTrustedKiosk = isProduction
+    ? true
+    : overrides.requireTrustedKiosk !== undefined
+      ? Boolean(overrides.requireTrustedKiosk)
+      : process.env.REQUIRE_TRUSTED_KIOSK === "true";
+
+  const adminIdleTimeoutMinutes = Number(
+    overrides.adminIdleTimeoutMinutes || process.env.ADMIN_IDLE_TIMEOUT_MINUTES || 30
+  );
+  const adminSessionTtlMs =
+    Number(overrides.adminSessionHours || process.env.ADMIN_SESSION_HOURS || 4) * 60 * 60 * 1000;
 
   return {
     port,
@@ -54,10 +66,15 @@ function getConfig(overrides = {}) {
     backupEncryptionKey,
     scannerMode,
     trustProxy,
+    requireTrustedKiosk,
+    adminIdleTimeoutMinutes,
+    adminSessionTtlMs,
     cookieName: "hpg_sid",
     csrfCookieName: "hpg_csrf",
+    kioskCookieName: "hpg_kiosk",
+    mfaCookieName: "hpg_mfa",
     sessionTtlMs: 12 * 60 * 60 * 1000,
-    isProduction: (overrides.nodeEnv || process.env.NODE_ENV) === "production"
+    isProduction
   };
 }
 
