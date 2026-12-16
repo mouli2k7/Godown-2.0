@@ -14,9 +14,11 @@
     "db:app-user": "node backend/scripts/setup-app-db-user.js",
     "perf:check": "node backend/scripts/perf-check.js",
     "cleanup:simulator": "node backend/scripts/cleanup-simulator.js",
+    "test:supabase": "node backend/scripts/test-supabase.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^16.4.7",
