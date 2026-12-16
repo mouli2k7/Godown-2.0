@@ -92,9 +92,10 @@ async function seedOneYearSyntheticData(pool) {
   await pool.query(
     `INSERT INTO trips
       (trip_code, delivery_agent_id, dispatch_at, full_dispatched, full_returned_undelivered, delivered_count,
-       empty_returned, return_at, trip_duration_minutes, recorded_by, return_recorded_by, status,
-       verification_method, verification_status, return_verification_method, return_verification_status,
-       idempotency_key)
+       empty_returned, return_at, trip_duration_minutes, dispatch_recorded_by, return_recorded_by, status,
+       dispatch_verification_method, dispatch_confirmation_status, dispatch_confirmed_by, dispatch_confirmed_at,
+       return_verification_method, return_confirmation_status, return_confirmed_by, return_confirmed_at,
+       dispatch_idempotency_key, return_idempotency_key)
      SELECT
        'T-P' || LPAD((d.day_idx * 10 + s.seq)::text, 5, '0'),
        ($1::int[])[1 + ((d.day_idx + s.seq) % array_length($1::int[], 1))],
@@ -110,9 +111,14 @@ async function seedOneYearSyntheticData(pool) {
        'returned',
        'fingerprint',
        'confirmed',
+       $2,
+       (TIMESTAMP '2025-01-01 09:30:00+05:30' + (d.day_idx || ' days')::interval + (s.seq || ' minutes')::interval),
        'fingerprint',
        'confirmed',
-       'perf-trip-' || d.day_idx || '-' || s.seq
+       $2,
+       (TIMESTAMP '2025-01-01 13:30:00+05:30' + (d.day_idx || ' days')::interval + (s.seq || ' minutes')::interval),
+       'perf-trip-d-' || d.day_idx || '-' || s.seq,
+       'perf-trip-r-' || d.day_idx || '-' || s.seq
      FROM generate_series(0, 364) AS d(day_idx)
      CROSS JOIN generate_series(1, 10) AS s(seq)
      ON CONFLICT DO NOTHING`,
@@ -159,7 +165,7 @@ async function seedOneYearSyntheticData(pool) {
        'confirmed',
        'perf-do-' || t.id
      FROM trips t
-     WHERE t.idempotency_key LIKE 'perf-trip-%'
+     WHERE t.dispatch_idempotency_key LIKE 'perf-trip-%'
      ON CONFLICT DO NOTHING`,
     [gm.id]
   );
@@ -181,7 +187,7 @@ async function seedOneYearSyntheticData(pool) {
        'confirmed',
        'perf-rf-' || t.id
      FROM trips t
-     WHERE t.idempotency_key LIKE 'perf-trip-%'
+     WHERE t.dispatch_idempotency_key LIKE 'perf-trip-%'
      ON CONFLICT DO NOTHING`,
     [gm.id]
   );
@@ -203,7 +209,7 @@ async function seedOneYearSyntheticData(pool) {
        'confirmed',
        'perf-re-' || t.id
      FROM trips t
-     WHERE t.idempotency_key LIKE 'perf-trip-%'
+     WHERE t.dispatch_idempotency_key LIKE 'perf-trip-%'
      ON CONFLICT DO NOTHING`,
     [gm.id]
   );
@@ -231,7 +237,7 @@ async function seedOneYearSyntheticData(pool) {
   // 5) Audit log (~10,000 rows)
   await pool.query(
     `INSERT INTO audit_log
-      (actor_id, actor_name, actor_role, action, entity, old_value, new_value, summary, time)
+      (actor_id, actor, actor_role, action, entity, old_value, new_value, summary, time)
      SELECT
        $1,
        'Rajesh Admin',
