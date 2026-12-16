@@ -1,0 +1,10 @@
+.env
+.env.*
+backups/
+logs/
+tests/
+*.sql.enc
+*.enc
+*.sha256
+*.dump
+*.log
