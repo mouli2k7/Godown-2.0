@@ -7,12 +7,12 @@ const { createPendingOrder, createIncomingStock } = require("../src/services/pla
 const { getIstDateString } = require("../src/utils/dateIst");
 
 const DEMO_USERS = [
-  { employeeCode: "EMP-002", name: "Lakshmi Narayana", username: "office1", role: "office", phone: "9848011002" },
-  { employeeCode: "EMP-003", name: "Mohan Rao", username: "godown1", role: "godown", phone: "9848011003" },
-  { employeeCode: "EMP-004", name: "Ramesh Kumar", username: "delivery1", role: "delivery", phone: "9848011004" },
-  { employeeCode: "EMP-005", name: "Suresh Babu", username: "delivery2", role: "delivery", phone: "9848011005" },
-  { employeeCode: "EMP-007", name: "Srinivasulu G", username: "driver1", role: "driver", phone: "9848011007" },
-  { employeeCode: "EMP-008", name: "Prakash Reddy", username: "godownmgr", role: "godown_manager", phone: "9848011008" }
+  { employeeCode: "EMP-002", name: "Sample Office Staff", username: "office1", role: "office", phone: "0000000002" },
+  { employeeCode: "EMP-003", name: "Sample Godown Staff", username: "godown1", role: "godown", phone: "0000000003" },
+  { employeeCode: "EMP-004", name: "Sample Agent 1", username: "delivery1", role: "delivery", phone: "0000000004" },
+  { employeeCode: "EMP-005", name: "Sample Agent 2", username: "delivery2", role: "delivery", phone: "0000000005" },
+  { employeeCode: "EMP-007", name: "Sample Driver 1", username: "driver1", role: "driver", phone: "0000000007" },
+  { employeeCode: "EMP-008", name: "Sample Godown Manager", username: "godownmgr", role: "godown_manager", phone: "0000000008" }
 ];
 
 async function ensureDemoUsers(pool) {

@@ -346,7 +346,7 @@ describe("Phase 1 Backend: Auth, Sessions, RBAC, and Audit Log", () => {
       username: "office1",
       password: "OfficePassword1",
       role: "office",
-      phone: "9848011002"
+      phone: "0000000002"
     });
     assert.equal(officeCreate.status, 201);
     assert.equal(officeCreate.body.employee.role, "office");
@@ -374,7 +374,7 @@ describe("Phase 1 Backend: Auth, Sessions, RBAC, and Audit Log", () => {
         name: "Ramesh K",
         username: "delivery1",
         role: "godown",
-        phone: "9848011999",
+        phone: "0000000999",
         active: true
       });
     assert.equal(editRes.status, 200);

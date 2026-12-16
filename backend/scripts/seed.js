@@ -4,7 +4,7 @@ const { createPool } = require("../src/db");
 const { insertAuditLog } = require("../src/services/auditService");
 
 async function seedAdmin(pool, options = {}) {
-  const name = String(options.name || process.env.ADMIN_NAME || "Rajesh Kumar").trim();
+  const name = String(options.name || process.env.ADMIN_NAME || "Dealership Admin").trim();
   const username = String(options.username || process.env.ADMIN_USERNAME || "admin")
     .trim()
     .toLowerCase();

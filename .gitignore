@@ -1,7 +1,27 @@
+# Dependencies & OS metadata
 node_modules/
-.env
 .DS_Store
-*.log
+
+# Environment & secrets (keep only placeholder .env.example)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Backups, SQL dumps & integrity manifests (keep versioned schema migrations)
 backups/
+*.sql
+!database/migrations/*.sql
 *.sql.enc
+*.enc
 *.sha256
+*.dump
+*.bak
+
+# Logs
+logs/
+*.log
+npm-debug.log*

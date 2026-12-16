@@ -21,12 +21,12 @@ function assertSafeTestDbUrl(dbUrl) {
 async function seedOneYearSyntheticData(pool) {
   const pwdHash = await bcrypt.hash("PerfPass123", 4);
   const roles = [
-    ["EMP-001", "Rajesh Admin", "admin", "admin"],
+    ["EMP-001", "Sample Admin", "admin", "admin"],
     ["EMP-002", "Office One", "office1", "office"],
     ["EMP-003", "Office Two", "office2", "office"],
-    ["EMP-004", "Prakash GM", "godownmgr", "godown_manager"],
-    ["EMP-005", "Mohan Godown", "godown1", "godown"],
-    ["EMP-006", "Kiran Godown", "godown2", "godown"],
+    ["EMP-004", "Sample GM", "godownmgr", "godown_manager"],
+    ["EMP-005", "Sample Godown 1", "godown1", "godown"],
+    ["EMP-006", "Sample Godown 2", "godown2", "godown"],
     ["EMP-007", "Driver One", "driver1", "driver"],
     ["EMP-008", "Driver Two", "driver2", "driver"]
   ];
@@ -42,7 +42,7 @@ async function seedOneYearSyntheticData(pool) {
   for (const [code, name, uname, role] of roles) {
     await pool.query(
       `INSERT INTO users (employee_code, name, username, password_hash, role, phone, active)
-       VALUES ($1, $2, $3, $4, $5, '9848000000', TRUE)
+       VALUES ($1, $2, $3, $4, $5, '0000000000', TRUE)
        ON CONFLICT DO NOTHING`,
       [code, name, uname, pwdHash, role]
     );
@@ -240,7 +240,7 @@ async function seedOneYearSyntheticData(pool) {
       (actor_id, actor, actor_role, action, entity, old_value, new_value, summary, time)
      SELECT
        $1,
-       'Rajesh Admin',
+       'Sample Admin',
        'admin',
        CASE WHEN gs % 2 = 0 THEN 'dispatch_confirmed' ELSE 'return_confirmed' END,
        'T-P' || LPAD(gs::text, 5, '0'),
