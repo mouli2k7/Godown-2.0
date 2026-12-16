@@ -37,11 +37,6 @@ async function configureRestrictedAppRole(pool, { username, password }) {
       );
     }
 
-    await client.query(`GRANT CONNECT ON DATABASE current_database() TO "${roleName}"`).catch(async () => {
-      const dbRes = await client.query("SELECT current_database() AS db");
-      const dbName = dbRes.rows[0].db.replace(/"/g, "\"\"");
-      await client.query(`GRANT CONNECT ON DATABASE "${dbName}" TO "${roleName}"`);
-    });
     const dbRes = await client.query("SELECT current_database() AS db");
     const dbName = dbRes.rows[0].db.replace(/"/g, "\"\"");
     await client.query(`GRANT CONNECT ON DATABASE "${dbName}" TO "${roleName}"`);
