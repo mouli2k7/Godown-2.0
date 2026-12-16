@@ -5,6 +5,7 @@ const {
   computeBalances,
   computeTodaySummary,
   computeStockRollover,
+  computeStockOverview,
   computeAgentBreakdown,
   listLedgerEntries,
   recordLedgerMovement,
@@ -21,6 +22,10 @@ function createStockRouter({ pool }) {
   router.get("/balances", canViewStock, async (req, res, next) => {
     try {
       const todayIst = getIstDateString();
+      const overview = await computeStockOverview(pool, todayIst);
+      if (overview) {
+        return res.json(overview);
+      }
       const [balances, todaySummary, rollover] = await Promise.all([
         computeBalances(pool),
         computeTodaySummary(pool, todayIst),

@@ -304,7 +304,7 @@ async function computeTodaySummary(client, dateStr) {
   return summary;
 }
 
-async function computeStockRollover(client, dateStr) {
+async function computeStockOverview(client, dateStr) {
   const { dateStr: targetDate, startIso, endIso } = getIstDayUtcBounds(dateStr);
   const prevMs = Date.parse(`${targetDate}T12:00:00Z`) - 24 * 60 * 60 * 1000;
   const previousDate = new Date(prevMs).toISOString().slice(0, 10);
@@ -313,6 +313,7 @@ async function computeStockRollover(client, dateStr) {
     const res = await client.query(
       `WITH eff AS (
          SELECT e.movement_type, e.from_category, e.to_category, e.quantity,
+                e.occurred_at AS raw_ts,
                 COALESCE(orig.occurred_at, e.occurred_at) AS eff_ts
          FROM stock_ledger_entries e
          LEFT JOIN stock_ledger_entries orig
@@ -323,6 +324,12 @@ async function computeStockRollover(client, dateStr) {
          SELECT EXISTS(SELECT 1 FROM eff WHERE eff_ts < $1::timestamptz) AS has_prior
        )
        SELECT
+         COALESCE(SUM(CASE WHEN to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='full' THEN quantity ELSE 0 END), 0)::int AS cur_full,
+         COALESCE(SUM(CASE WHEN to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='empty' THEN quantity ELSE 0 END), 0)::int AS cur_empty,
+         COALESCE(SUM(CASE WHEN to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS cur_damaged,
+         COALESCE(SUM(CASE WHEN to_category='missing_disputed' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='missing_disputed' THEN quantity ELSE 0 END), 0)::int AS cur_missing_disputed,
+         COALESCE(SUM(CASE WHEN to_category='at_filling_plant' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='at_filling_plant' THEN quantity ELSE 0 END), 0)::int AS cur_at_filling_plant,
+         COALESCE(SUM(CASE WHEN to_category='with_agents' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='with_agents' THEN quantity ELSE 0 END), 0)::int AS cur_with_agents,
          COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='full' THEN quantity ELSE 0 END), 0)::int AS closing_full,
          COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='empty' THEN quantity ELSE 0 END), 0)::int AS closing_empty,
          COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS closing_damaged,
@@ -337,39 +344,66 @@ async function computeStockRollover(client, dateStr) {
          COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='with_agents' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='with_agents' THEN quantity ELSE 0 END), 0)::int AS opening_with_agents,
          COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='full' THEN quantity ELSE 0 END), 0)::int AS rec_full,
          COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='empty' THEN quantity ELSE 0 END), 0)::int AS rec_empty,
-         COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS rec_damaged
+         COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS rec_damaged,
+         COUNT(*) FILTER (WHERE raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz)::int AS today_movements_count,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return') THEN quantity ELSE 0 END), 0)::int AS today_plant_full,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type = 'plant_empty_out' THEN quantity ELSE 0 END), 0)::int AS today_sent_plant,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type = 'dispatch_out' THEN quantity ELSE 0 END), 0)::int AS today_dispatched,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type = 'return_full_undelivered' THEN quantity ELSE 0 END), 0)::int AS today_ret_undeliv,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type = 'return_empty' THEN quantity ELSE 0 END), 0)::int AS today_ret_empty,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type = 'damaged_marked' THEN quantity ELSE 0 END), 0)::int AS today_damaged,
+         COALESCE(SUM(CASE WHEN raw_ts >= $1::timestamptz AND raw_ts < $2::timestamptz AND movement_type = 'missing_disputed' THEN quantity ELSE 0 END), 0)::int AS today_missing
        FROM eff CROSS JOIN prior`,
       [startIso, endIso]
     );
     const r = res.rows[0];
-    if (r && Object.prototype.hasOwnProperty.call(r, "closing_full")) {
-      const opening = finalizeBalances({
-        full: r.opening_full,
-        empty: r.opening_empty,
-        damaged: r.opening_damaged,
-        missing_disputed: r.opening_missing_disputed,
-        at_filling_plant: r.opening_at_filling_plant,
-        with_agents: r.opening_with_agents
-      });
-      const closing = finalizeBalances({
-        full: r.closing_full,
-        empty: r.closing_empty,
-        damaged: r.closing_damaged,
-        missing_disputed: r.closing_missing_disputed,
-        at_filling_plant: r.closing_at_filling_plant,
-        with_agents: r.closing_with_agents
-      });
+    if (r && Object.prototype.hasOwnProperty.call(r, "cur_full") && Object.prototype.hasOwnProperty.call(r, "closing_full")) {
       return {
-        currentDateIst: targetDate,
-        previousDateIst: previousDate,
-        rolloverTimeIst: "00:00 IST",
-        opening,
-        receivedAfterMidnight: {
-          full: Number(r.rec_full || 0),
-          empty: Number(r.rec_empty || 0),
-          damaged: Number(r.rec_damaged || 0)
+        balances: finalizeBalances({
+          full: r.cur_full,
+          empty: r.cur_empty,
+          damaged: r.cur_damaged,
+          missing_disputed: r.cur_missing_disputed,
+          at_filling_plant: r.cur_at_filling_plant,
+          with_agents: r.cur_with_agents
+        }),
+        todaySummary: {
+          date: targetDate,
+          movementsCount: Number(r.today_movements_count || 0),
+          plantFullReceived: Number(r.today_plant_full || 0),
+          sentToPlant: Number(r.today_sent_plant || 0),
+          dispatched: Number(r.today_dispatched || 0),
+          returnedUndelivered: Number(r.today_ret_undeliv || 0),
+          emptiesReturned: Number(r.today_ret_empty || 0),
+          damagedMarked: Number(r.today_damaged || 0),
+          missingMarked: Number(r.today_missing || 0)
         },
-        closing
+        rollover: {
+          currentDateIst: targetDate,
+          previousDateIst: previousDate,
+          rolloverTimeIst: "00:00 IST",
+          opening: finalizeBalances({
+            full: r.opening_full,
+            empty: r.opening_empty,
+            damaged: r.opening_damaged,
+            missing_disputed: r.opening_missing_disputed,
+            at_filling_plant: r.opening_at_filling_plant,
+            with_agents: r.opening_with_agents
+          }),
+          receivedAfterMidnight: {
+            full: Number(r.rec_full || 0),
+            empty: Number(r.rec_empty || 0),
+            damaged: Number(r.rec_damaged || 0)
+          },
+          closing: finalizeBalances({
+            full: r.closing_full,
+            empty: r.closing_empty,
+            damaged: r.closing_damaged,
+            missing_disputed: r.closing_missing_disputed,
+            at_filling_plant: r.closing_at_filling_plant,
+            with_agents: r.closing_with_agents
+          })
+        }
       };
     }
   } catch (err) {
@@ -378,6 +412,17 @@ async function computeStockRollover(client, dateStr) {
     }
     if (!isUnsupportedMockSqlError(err)) throw err;
   }
+
+  return null;
+}
+
+async function computeStockRollover(client, dateStr) {
+  const overview = await computeStockOverview(client, dateStr);
+  if (overview && overview.rollover) return overview.rollover;
+
+  const targetDate = dateStr || getIstDateString();
+  const prevMs = Date.parse(`${targetDate}T12:00:00Z`) - 24 * 60 * 60 * 1000;
+  const previousDate = new Date(prevMs).toISOString().slice(0, 10);
 
   let rows;
   try {
@@ -1369,6 +1414,7 @@ module.exports = {
   computeBalances,
   computeTodaySummary,
   computeStockRollover,
+  computeStockOverview,
   computeAgentBreakdown,
   insertConfirmedLedgerEntryInTx,
   listLedgerEntries,
