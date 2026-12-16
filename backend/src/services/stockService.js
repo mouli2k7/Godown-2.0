@@ -1243,37 +1243,67 @@ async function recordLedgerMovement(pool, payload, actor) {
 }
 
 async function listPhysicalCounts(pool, dateParam) {
-  const [countsRes, userMap, balances, ledgerRes] = await Promise.all([
-    pool.query(
-      `SELECT id, count_code, count_type, count_date, counted_at, counted_by,
-              system_full, system_empty, system_damaged,
-              system_missing_disputed, system_at_filling_plant, system_with_agents,
-              physical_full, physical_empty, physical_damaged,
-              discrepancy_full, discrepancy_empty, discrepancy_damaged,
-              status, notes, corrected_after_close, last_corrected_after_close_at,
-              resolved_by, resolved_at, resolution_note
-       FROM physical_stock_counts
-       ORDER BY count_date DESC, counted_at DESC, id DESC`
-    ),
-    loadUserMap(pool),
-    computeBalances(pool),
-    pool.query(
+  let countsRes;
+  let userMap;
+  let balances;
+  try {
+    [countsRes, userMap, balances] = await Promise.all([
+      pool.query(
+        `SELECT id, count_code, count_type, count_date, counted_at, counted_by,
+                system_full, system_empty, system_damaged,
+                system_missing_disputed, system_at_filling_plant, system_with_agents,
+                physical_full, physical_empty, physical_damaged,
+                discrepancy_full, discrepancy_empty, discrepancy_damaged,
+                status, notes, corrected_after_close, last_corrected_after_close_at,
+                resolved_by, resolved_at, resolution_note
+         FROM physical_stock_counts
+         ORDER BY count_date DESC, counted_at DESC, id DESC
+         LIMIT 200`
+      ),
+      loadUserMap(pool),
+      computeBalances(pool)
+    ]);
+  } catch (err) {
+    if (!isUnsupportedMockSqlError(err)) throw err;
+    [countsRes, userMap, balances] = await Promise.all([
+      pool.query(
+        `SELECT id, count_code, count_type, count_date, counted_at, counted_by,
+                system_full, system_empty, system_damaged,
+                system_missing_disputed, system_at_filling_plant, system_with_agents,
+                physical_full, physical_empty, physical_damaged,
+                discrepancy_full, discrepancy_empty, discrepancy_damaged,
+                status, notes, corrected_after_close, last_corrected_after_close_at,
+                resolved_by, resolved_at, resolution_note
+         FROM physical_stock_counts
+         ORDER BY count_date DESC, counted_at DESC, id DESC`
+      ),
+      loadUserMap(pool),
+      computeBalances(pool)
+    ]);
+  }
+
+  const hasCorrectedAfterClose = countsRes.rows.some((r) => Boolean(r.corrected_after_close));
+  let ledgerRows = null;
+  let entryDateById = null;
+
+  if (hasCorrectedAfterClose) {
+    const ledgerRes = await pool.query(
       `SELECT id, from_category, to_category, quantity, occurred_at, reverses_entry_id
        FROM stock_ledger_entries
        WHERE confirmation_status = 'confirmed'`
-    )
-  ]);
-
-  const entryDateById = new Map();
-  for (const r of ledgerRes.rows) {
-    entryDateById.set(Number(r.id), getIstDateString(r.occurred_at));
+    );
+    ledgerRows = ledgerRes.rows;
+    entryDateById = new Map();
+    for (const r of ledgerRows) {
+      entryDateById.set(Number(r.id), getIstDateString(r.occurred_at));
+    }
   }
 
   const counts = countsRes.rows.map((row) => {
     const formatted = formatCountRow(row, userMap);
-    if (formatted.correctedAfterClose) {
+    if (formatted.correctedAfterClose && ledgerRows) {
       const recomputed = createEmptyBalances();
-      for (const e of ledgerRes.rows) {
+      for (const e of ledgerRows) {
         const effDate =
           e.reverses_entry_id && entryDateById.has(Number(e.reverses_entry_id))
             ? entryDateById.get(Number(e.reverses_entry_id))

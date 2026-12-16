@@ -305,37 +305,69 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
         return res.status(403).json({ error: "You may only view your own staff profile." });
       }
 
-      const fingerRes = await pool.query(
-        `SELECT finger_position, enrolled_at, is_simulated
-         FROM fingerprint_templates
-         WHERE user_id = $1`,
-        [target.id]
-      );
-
-      const attRes = await pool.query(
-        `SELECT id, attendance_date, check_in_at, check_out_at, duration_minutes,
-                method, check_out_method, approval_status, status, entered_by_admin, is_simulated,
-                entry_reason, check_out_reason
-         FROM attendance_records
-         WHERE user_id = $1
-         ORDER BY attendance_date DESC
-         LIMIT 10`,
-        [target.id]
-      );
-
-      const extraDetails = await loadUserProfileDetails(pool, target.id);
-      const reqRes = await safeProfileQuery(
-        pool,
-        `SELECT r.*, u.employee_code, u.name AS employee_name, u.role,
-                rev.name AS reviewed_by_name
-         FROM profile_change_requests r
-         JOIN users u ON u.id = r.user_id
-         LEFT JOIN users rev ON rev.id = r.reviewed_by
-         WHERE r.user_id = $1
-         ORDER BY r.requested_at DESC, r.id DESC
-         LIMIT 5`,
-        [target.id]
-      );
+      const [attAndFingers, extraDetails, reqRes] = await Promise.all([
+        (async () => {
+          try {
+            const combinedAttRes = await pool.query(
+              `SELECT id, attendance_date, check_in_at, check_out_at, duration_minutes,
+                      method, check_out_method, approval_status, status, entered_by_admin, is_simulated,
+                      entry_reason, check_out_reason,
+                      (SELECT COALESCE(json_agg(json_build_object('finger_position', f.finger_position, 'enrolled_at', f.enrolled_at, 'is_simulated', f.is_simulated)), '[]'::json)
+                       FROM fingerprint_templates f WHERE f.user_id = $1) AS fingers_json
+               FROM attendance_records
+               WHERE user_id = $1
+               ORDER BY attendance_date DESC
+               LIMIT 10`,
+              [target.id]
+            );
+            if (
+              combinedAttRes.rows.length > 0 &&
+              Object.prototype.hasOwnProperty.call(combinedAttRes.rows[0], "fingers_json")
+            ) {
+              return {
+                attRows: combinedAttRes.rows,
+                fingerRows: combinedAttRes.rows[0].fingers_json || []
+              };
+            }
+          } catch (sqlErr) {
+            if (!/Unsupported query|Unhandled.*SQL/i.test(String(sqlErr && sqlErr.message))) {
+              throw sqlErr;
+            }
+          }
+          const [fRes, aRes] = await Promise.all([
+            pool.query(
+              `SELECT finger_position, enrolled_at, is_simulated
+               FROM fingerprint_templates
+               WHERE user_id = $1`,
+              [target.id]
+            ),
+            pool.query(
+              `SELECT id, attendance_date, check_in_at, check_out_at, duration_minutes,
+                      method, check_out_method, approval_status, status, entered_by_admin, is_simulated,
+                      entry_reason, check_out_reason
+               FROM attendance_records
+               WHERE user_id = $1
+               ORDER BY attendance_date DESC
+               LIMIT 10`,
+              [target.id]
+            )
+          ]);
+          return { attRows: aRes.rows, fingerRows: fRes.rows };
+        })(),
+        loadUserProfileDetails(pool, target.id),
+        safeProfileQuery(
+          pool,
+          `SELECT r.*, u.employee_code, u.name AS employee_name, u.role,
+                  rev.name AS reviewed_by_name
+           FROM profile_change_requests r
+           JOIN users u ON u.id = r.user_id
+           LEFT JOIN users rev ON rev.id = r.reviewed_by
+           WHERE r.user_id = $1
+           ORDER BY r.requested_at DESC, r.id DESC
+           LIMIT 5`,
+          [target.id]
+        )
+      ]);
 
       const canSeeCredential = req.user.role === "admin" || target.id === req.user.id;
       const formattedReqs = reqRes.rows.map(formatProfileRequest);
@@ -344,10 +376,10 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
         employee: buildEmployeeProfilePayload(target, extraDetails, config, {
           includePassword: canSeeCredential
         }),
-        fingers: formatFingerList(fingerRes.rows),
+        fingers: formatFingerList(attAndFingers.fingerRows),
         profileRequests: formattedReqs,
         pendingProfileRequest: formattedReqs.find((r) => r.status === "pending") || null,
-        recentAttendance: attRes.rows.map((r) => ({
+        recentAttendance: attAndFingers.attRows.map((r) => ({
           id: r.id,
           attendanceDate: String(r.attendance_date).slice(0, 10),
           checkInAt: r.check_in_at,

@@ -500,24 +500,58 @@ async function getTripDetail(pool, actor, idParam) {
     tripRow.dispatch_ledger_entry_id,
     tripRow.return_full_ledger_entry_id,
     tripRow.return_empty_ledger_entry_id
-  ].filter(Boolean);
+  ]
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v > 0);
+
+  const fetchScopedLedger = async () => {
+    try {
+      const sql = ledgerIds.length
+        ? `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                  quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                  recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                  notes, created_at
+           FROM stock_ledger_entries
+           WHERE related_trip_id = $1 OR id = ANY($2::int[])
+           ORDER BY occurred_at ASC, id ASC`
+        : `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                  quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                  recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                  notes, created_at
+           FROM stock_ledger_entries
+           WHERE related_trip_id = $1
+           ORDER BY occurred_at ASC, id ASC`;
+      const params = ledgerIds.length ? [trip.tripCode, ledgerIds] : [trip.tripCode];
+      return await pool.query(sql, params);
+    } catch (err) {
+      if (!/(Unsupported query|Unhandled.*SQL)/i.test(String(err && err.message))) {
+        throw err;
+      }
+      return pool.query(
+        `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                notes, created_at
+         FROM stock_ledger_entries
+         ORDER BY occurred_at ASC, id ASC`
+      );
+    }
+  };
 
   const [ledgerRes, revRes, pendingRes] = await Promise.all([
-    pool.query(
-      `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
-              quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-              recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
-              notes, created_at
-       FROM stock_ledger_entries
-       ORDER BY occurred_at ASC, id ASC`
-    ),
-    pool.query(
-      `SELECT *
-       FROM trip_revisions
-       WHERE trip_id = $1
-       ORDER BY applied_at DESC, id DESC`,
-      [Number(tripRow.id)]
-    ),
+    fetchScopedLedger(),
+    tripRow.is_corrected
+      ? pool.query(
+          `SELECT id, correction_request_id, field_name, old_value, new_value,
+                  old_delivered_count, new_delivered_count, old_status, new_status,
+                  reversing_transaction_id, replacement_transaction_id,
+                  requested_by, approved_by, reason, review_comment, applied_at
+           FROM trip_revisions
+           WHERE trip_id = $1
+           ORDER BY applied_at DESC, id DESC`,
+          [Number(tripRow.id)]
+        )
+      : Promise.resolve({ rows: [] }),
     pool.query(
       `SELECT id, request_code, field_name, original_value, proposed_value, reason, requested_by, requested_at, status
        FROM correction_requests

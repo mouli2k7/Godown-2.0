@@ -1,5 +1,5 @@
 const { insertAuditLog } = require("./auditService");
-const { getIstDateString, formatDateOnly } = require("../utils/dateIst");
+const { getIstDateString, formatDateOnly, getIstDayUtcBounds } = require("../utils/dateIst");
 const {
   CATEGORY_LABELS,
   acquireAdvisoryLock,
@@ -163,17 +163,127 @@ async function listOpenIncomingMinimal(pool, movementTypeParam) {
 }
 
 async function getPlanningOverview(pool) {
-  const [balances, ordersRes, incomingRes, settingsRes, ledgerRes, userMap] = await Promise.all([
-    computeBalances(pool),
-    pool.query("SELECT * FROM pending_orders ORDER BY target_date ASC, id DESC"),
-    pool.query("SELECT * FROM incoming_stock ORDER BY expected_date ASC, id DESC"),
-    pool.query("SELECT id, safety_buffer_full, updated_by, updated_at FROM planning_settings WHERE id = 1 LIMIT 1"),
-    pool.query(
-      `SELECT id, transaction_id, movement_type, to_category, quantity, occurred_at, confirmation_status, entry_kind, reverses_entry_id
-       FROM stock_ledger_entries`
-    ),
-    loadUserMap(pool)
-  ]);
+  const { dateStr: todayIst, startIso: todayStartIso, endIso: todayEndIso } = getIstDayUtcBounds();
+
+  let balances;
+  let ordersRes;
+  let incomingRes;
+  let settingsRes;
+  let userMap;
+
+  try {
+    const [balSetRes, ord, inc, uMap] = await Promise.all([
+      pool.query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='full' THEN quantity ELSE 0 END), 0)::int AS full,
+           COALESCE(SUM(CASE WHEN to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='empty' THEN quantity ELSE 0 END), 0)::int AS empty,
+           COALESCE(SUM(CASE WHEN to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS damaged,
+           COALESCE(SUM(CASE WHEN to_category='missing_disputed' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='missing_disputed' THEN quantity ELSE 0 END), 0)::int AS missing_disputed,
+           COALESCE(SUM(CASE WHEN to_category='at_filling_plant' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='at_filling_plant' THEN quantity ELSE 0 END), 0)::int AS at_filling_plant,
+           COALESCE(SUM(CASE WHEN to_category='with_agents' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category='with_agents' THEN quantity ELSE 0 END), 0)::int AS with_agents,
+           (SELECT safety_buffer_full FROM planning_settings WHERE id = 1 LIMIT 1) AS safety_buffer_full,
+           (SELECT updated_at FROM planning_settings WHERE id = 1 LIMIT 1) AS settings_updated_at
+         FROM stock_ledger_entries
+         WHERE confirmation_status = 'confirmed'`
+      ),
+      pool.query(
+        `SELECT id, order_code, target_date, full_quantity, status, notes, created_by, created_at, updated_by, updated_at
+         FROM pending_orders
+         ORDER BY target_date ASC, id DESC
+         LIMIT 200`
+      ),
+      pool.query(
+        `SELECT id, incoming_code, expected_date, full_quantity, received_quantity, status, movement_type,
+                notes, created_by, created_at, confirmed_by, confirmed_at, received_ledger_entry_id,
+                received_by, received_at
+         FROM incoming_stock
+         ORDER BY expected_date ASC, id DESC
+         LIMIT 200`
+      ),
+      loadUserMap(pool)
+    ]);
+
+    const r0 = balSetRes.rows[0];
+    if (
+      r0 &&
+      Object.prototype.hasOwnProperty.call(r0, "full") &&
+      Object.prototype.hasOwnProperty.call(r0, "safety_buffer_full")
+    ) {
+      balances = {
+        full: Number(r0.full || 0),
+        empty: Number(r0.empty || 0),
+        damaged: Number(r0.damaged || 0),
+        missing_disputed: Number(r0.missing_disputed || 0),
+        at_filling_plant: Number(r0.at_filling_plant || 0),
+        with_agents: Number(r0.with_agents || 0)
+      };
+      settingsRes = {
+        rows: [{ safety_buffer_full: r0.safety_buffer_full, updated_at: r0.settings_updated_at }]
+      };
+      ordersRes = ord;
+      incomingRes = inc;
+      userMap = uMap;
+    }
+  } catch (err) {
+    if (!/(Unsupported query|Unhandled.*SQL)/i.test(String(err && err.message))) {
+      throw err;
+    }
+  }
+
+  let ledgerRes;
+  if (!balances) {
+    [balances, ordersRes, incomingRes, settingsRes, ledgerRes, userMap] = await Promise.all([
+      computeBalances(pool),
+      pool.query("SELECT * FROM pending_orders ORDER BY target_date ASC, id DESC"),
+      pool.query("SELECT * FROM incoming_stock ORDER BY expected_date ASC, id DESC"),
+      pool.query("SELECT id, safety_buffer_full, updated_by, updated_at FROM planning_settings WHERE id = 1 LIMIT 1"),
+      pool.query(
+        `SELECT id, transaction_id, movement_type, to_category, quantity, occurred_at, confirmation_status, entry_kind, reverses_entry_id
+         FROM stock_ledger_entries`
+      ),
+      loadUserMap(pool)
+    ]);
+  } else {
+    const linkedIds = Array.from(
+      new Set(
+        incomingRes.rows
+          .map((r) => (r.received_ledger_entry_id ? Number(r.received_ledger_entry_id) : null))
+          .filter(Boolean)
+      )
+    );
+    const hasOpenIncoming = incomingRes.rows.some(
+      (i) =>
+        ["expected", "confirmed"].includes(i.status) &&
+        ["plant_full_receipt", "plant_refill_return"].includes(i.movement_type || "plant_full_receipt")
+    );
+    if (linkedIds.length === 0 && !hasOpenIncoming) {
+      ledgerRes = { rows: [] };
+    } else {
+      try {
+        ledgerRes = await pool.query(
+          `SELECT id, transaction_id, movement_type, to_category, quantity, occurred_at, confirmation_status, entry_kind, reverses_entry_id
+           FROM stock_ledger_entries
+           WHERE ($1::int[] IS NOT NULL AND id = ANY($1::int[]))
+              OR (
+                confirmation_status = 'confirmed'
+                AND (
+                  (occurred_at >= $2::timestamptz AND occurred_at < $3::timestamptz AND movement_type IN ('plant_full_receipt', 'plant_refill_return'))
+                  OR (entry_kind = 'reversal' AND reverses_entry_id IS NOT NULL)
+                )
+              )`,
+          [linkedIds.length > 0 ? linkedIds : null, todayStartIso, todayEndIso]
+        );
+      } catch (err) {
+        if (!/(Unsupported query|Unhandled.*SQL)/i.test(String(err && err.message))) {
+          throw err;
+        }
+        ledgerRes = await pool.query(
+          `SELECT id, transaction_id, movement_type, to_category, quantity, occurred_at, confirmation_status, entry_kind, reverses_entry_id
+           FROM stock_ledger_entries`
+        );
+      }
+    }
+  }
 
   const ledgerMap = new Map();
   const reversedIds = new Set();
@@ -190,7 +300,6 @@ async function getPlanningOverview(pool) {
   const summary = computePlanningSummary(balances, orders, incoming, safetyBuffer);
 
   // Check if today's ledger has plant receipts not linked to any incoming entry while open entries of that type exist.
-  const todayIst = getIstDateString();
   const linkedLedgerIds = new Set(
     incomingRes.rows
       .map((r) => (r.received_ledger_entry_id ? Number(r.received_ledger_entry_id) : null))
