@@ -10,6 +10,7 @@
 html {
   font-size: 16px;
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -23,6 +24,7 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
 }
 
 img, svg {
@@ -324,6 +326,22 @@ a:hover {
 .app-main-inner {
   max-width: var(--content-max);
   margin: 0 auto;
+  min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .app-main {
+    padding: var(--space-4) var(--space-3) var(--space-6);
+  }
+  .page-header h1, h1 {
+    font-size: 1.875rem;
+  }
+  .page-actions {
+    width: 100%;
+  }
+  .page-actions > .btn {
+    flex: 1 1 auto;
+  }
 }
 
 @media (min-width: 640px) and (max-width: 1023px) {

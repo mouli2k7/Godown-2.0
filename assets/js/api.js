@@ -269,12 +269,65 @@
     };
   }
 
+  function getCookieValue(name) {
+    if (typeof document === "undefined" || !document.cookie) return "";
+    var prefix = encodeURIComponent(name) + "=";
+    var parts = document.cookie.split(";");
+    for (var i = 0; i < parts.length; i++) {
+      var c = parts[i].trim();
+      if (c.indexOf(prefix) === 0) {
+        return decodeURIComponent(c.slice(prefix.length));
+      }
+    }
+    return "";
+  }
+
+  function ensureCsrfToken() {
+    var existing = getCookieValue("hpg_csrf");
+    if (existing) return Promise.resolve(existing);
+    return window.fetch("/api/auth/csrf", { method: "GET", credentials: "same-origin" })
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (d) { return d.csrfToken || getCookieValue("hpg_csrf") || ""; })
+      .catch(function () { return getCookieValue("hpg_csrf") || ""; });
+  }
+
   function apiFetch(url, options) {
     var opts = Object.assign({ credentials: "same-origin" }, options || {});
-    opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-    return window.fetch(url, opts).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (data) {
-        return { status: response.status, ok: response.ok, data: data };
+    var method = String(opts.method || "GET").toUpperCase();
+    var isMutation = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+
+    var prep = isMutation ? ensureCsrfToken() : Promise.resolve("");
+    return prep.then(function (csrfToken) {
+      var headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      if (isMutation && csrfToken) {
+        headers["X-CSRF-Token"] = csrfToken;
+      }
+      opts.headers = headers;
+
+      var timer = null;
+      if (typeof AbortController !== "undefined" && !opts.signal) {
+        var controller = new AbortController();
+        opts.signal = controller.signal;
+        timer = window.setTimeout(function () {
+          controller.abort();
+        }, 15000);
+      }
+
+      return window.fetch(url, opts).then(function (response) {
+        if (timer) window.clearTimeout(timer);
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          return { status: response.status, ok: response.ok, data: data };
+        });
+      }).catch(function () {
+        if (timer) window.clearTimeout(timer);
+        return {
+          status: 0,
+          ok: false,
+          networkError: true,
+          data: {
+            error: "Connection dropped or server timed out. Nothing was saved. Check your internet connection or write it in the paper book and try again later."
+          }
+        };
       });
     });
   }

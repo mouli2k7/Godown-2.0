@@ -9,6 +9,10 @@
     "migrate": "node backend/scripts/migrate.js",
     "seed": "node backend/scripts/seed.js",
     "seed:demo": "node backend/scripts/seed-demo.js",
+    "backup": "node backend/scripts/backup.js",
+    "restore": "node backend/scripts/restore.js",
+    "db:app-user": "node backend/scripts/setup-app-db-user.js",
+    "perf:check": "node backend/scripts/perf-check.js",
     "cleanup:simulator": "node backend/scripts/cleanup-simulator.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js"
   },

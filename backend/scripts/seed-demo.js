@@ -43,6 +43,9 @@ async function ensureDemoUsers(pool) {
 }
 
 async function seedDemo(pool) {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Refusing to run demo seed when NODE_ENV=production.");
+  }
   const adminRes = await seedAdmin(pool);
   const adminRow =
     adminRes.admin ||

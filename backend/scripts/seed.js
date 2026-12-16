@@ -10,6 +10,10 @@ async function seedAdmin(pool, options = {}) {
     .toLowerCase();
   const password = String(options.password || process.env.ADMIN_PASSWORD || "change-me-1234");
 
+  if (process.env.NODE_ENV === "production" && password === "change-me-1234") {
+    throw new Error("Refusing to seed default admin password in production. Set a strong ADMIN_PASSWORD in .env.");
+  }
+
   if (!password || password.length < 6) {
     throw new Error("ADMIN_PASSWORD must be at least 6 characters.");
   }

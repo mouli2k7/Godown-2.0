@@ -223,21 +223,21 @@
               ui.ICONS.info +
               "<span><strong>Why Dispatched on trips can exceed Net taken:</strong> An agent can return undelivered full cylinders to the godown and take cylinders out again on a second trip the same day. <strong>Dispatched on trips</strong> (" + Number(ops.fullDispatched) + ") sums all outgoing trips, while <strong>Net taken</strong> (" + Number(ops.netTaken) + ") equals Dispatched minus Returned undelivered (" + Number(ops.fullReturnedUndelivered) + ").</span>" +
               "</div></div>" +
-              '<div class="ledger-wrap"><table class="ledger">' +
+              '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
               '<caption class="ledger-caption">Daily operational totals (' + esc(d.date) + ')</caption>' +
               '<thead><tr><th scope="col">Metric</th><th scope="col" class="num">Value</th><th scope="col">Notes</th></tr></thead>' +
               "<tbody>" +
-              '<tr><td>Delivery agents who attended</td><td class="num tabular-nums"><strong>' + Number(ops.deliveryAgentsAttended) + '</strong></td><td>Approved attendance on ' + esc(d.date) + "</td></tr>" +
-              '<tr><td>Trips completed</td><td class="num tabular-nums"><strong>' + Number(ops.tripsCompleted) + '</strong></td><td>' + Number(ops.tripsCompletedWithException) + " with exception</td></tr>" +
-              '<tr><td>Full cylinders received from filling plant</td><td class="num tabular-nums"><strong>' + Number(ops.fullReceivedFromPlant) + '</strong></td><td>New receipts + refilled returns</td></tr>' +
-              '<tr><td><strong>Dispatched on trips</strong></td><td class="num tabular-nums"><strong>' + Number(ops.fullDispatched) + '</strong></td><td>Total outgoing cylinders across trips</td></tr>' +
-              '<tr><td>Returned undelivered</td><td class="num tabular-nums"><strong>' + Number(ops.fullReturnedUndelivered) + '</strong></td><td>Returned full to godown stock</td></tr>' +
-              '<tr><td><strong>Net taken</strong></td><td class="num tabular-nums"><strong>' + Number(ops.netTaken) + '</strong></td><td>Dispatched minus returned undelivered</td></tr>' +
-              '<tr><td>Delivered</td><td class="num tabular-nums"><strong>' + Number(ops.delivered) + '</strong></td><td>Net cylinders delivered to customers</td></tr>' +
-              '<tr><td>Empties returned</td><td class="num tabular-nums"><strong>' + Number(ops.emptiesReturned) + '</strong></td><td>Empty shells brought back by agents</td></tr>' +
-              '<tr><td>Empties sent for refilling</td><td class="num tabular-nums"><strong>' + Number(ops.emptiesSentForRefilling) + '</strong></td><td>Sent out from empty stock to plant</td></tr>' +
-              '<tr><td>Pending / open trips</td><td class="num tabular-nums"><strong>' + Number(ops.pendingTripsCount) + '</strong></td><td>Trips awaiting confirmation or return</td></tr>' +
-              '<tr><td>Unresolved physical discrepancies</td><td class="num tabular-nums"' + (ops.unresolvedDiscrepanciesCount > 0 ? ' style="color:var(--red-700);font-weight:600;"' : "") + "><strong>" + Number(ops.unresolvedDiscrepanciesCount) + '</strong></td><td><a href="stock-count.html">Review counts &amp; resolve</a></td></tr>' +
+              '<tr><td>Delivery agents who attended</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.deliveryAgentsAttended) + '</strong></td><td data-label="Notes">Approved attendance on ' + esc(d.date) + "</td></tr>" +
+              '<tr><td>Trips completed</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.tripsCompleted) + '</strong></td><td data-label="Notes">' + Number(ops.tripsCompletedWithException) + " with exception</td></tr>" +
+              '<tr><td>Full cylinders received from filling plant</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.fullReceivedFromPlant) + '</strong></td><td data-label="Notes">New receipts + refilled returns</td></tr>' +
+              '<tr><td><strong>Dispatched on trips</strong></td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.fullDispatched) + '</strong></td><td data-label="Notes">Total outgoing cylinders across trips</td></tr>' +
+              '<tr><td>Returned undelivered</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.fullReturnedUndelivered) + '</strong></td><td data-label="Notes">Returned full to godown stock</td></tr>' +
+              '<tr><td><strong>Net taken</strong></td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.netTaken) + '</strong></td><td data-label="Notes">Dispatched minus returned undelivered</td></tr>' +
+              '<tr><td>Delivered</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.delivered) + '</strong></td><td data-label="Notes">Net cylinders delivered to customers</td></tr>' +
+              '<tr><td>Empties returned</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.emptiesReturned) + '</strong></td><td data-label="Notes">Empty shells brought back by agents</td></tr>' +
+              '<tr><td>Empties sent for refilling</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.emptiesSentForRefilling) + '</strong></td><td data-label="Notes">Sent out from empty stock to plant</td></tr>' +
+              '<tr><td>Pending / open trips</td><td data-label="Value" class="num tabular-nums"><strong>' + Number(ops.pendingTripsCount) + '</strong></td><td data-label="Notes">Trips awaiting confirmation or return</td></tr>' +
+              '<tr><td>Unresolved physical discrepancies</td><td data-label="Value" class="num tabular-nums"' + (ops.unresolvedDiscrepanciesCount > 0 ? ' style="color:var(--red-700);font-weight:600;"' : "") + "><strong>" + Number(ops.unresolvedDiscrepanciesCount) + '</strong></td><td data-label="Notes"><a href="stock-count.html">Review counts &amp; resolve</a></td></tr>' +
               "</tbody></table></div>" +
               "</section>";
 
@@ -246,7 +246,7 @@
               : '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
                 '<thead><tr><th scope="col">Trip</th><th scope="col">Agent</th><th scope="col" class="num">Full out</th><th scope="col">Status</th></tr></thead><tbody>' +
                 ops.pendingTrips.map(function (pt) {
-                  return '<tr><td><a href="trip-detail.html?id=' + encodeURIComponent(pt.tripCode) + '"><strong>' + esc(pt.tripCode) + "</strong></a></td><td>" + esc(pt.deliveryAgentName) + "</td><td class=\"num tabular-nums\">" + Number(pt.fullDispatched) + '</td><td><span class="badge badge-pending">' + esc(pt.status) + "</span></td></tr>";
+                  return '<tr><td><a href="trip-detail.html?id=' + encodeURIComponent(pt.tripCode) + '"><strong>' + esc(pt.tripCode) + '</strong></a></td><td data-label="Agent">' + esc(pt.deliveryAgentName) + '</td><td data-label="Full out" class="num tabular-nums">' + Number(pt.fullDispatched) + '</td><td data-label="Status"><span class="badge badge-pending">' + esc(pt.status) + "</span></td></tr>";
                 }).join("") +
                 "</tbody></table></div>";
 
@@ -255,7 +255,7 @@
               : '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
                 '<thead><tr><th scope="col">Count</th><th scope="col">Type / Date</th><th scope="col" class="num">Diff (F / E / D)</th><th scope="col">Action</th></tr></thead><tbody>' +
                 ops.unresolvedDiscrepancies.map(function (ud) {
-                  return '<tr><td><strong>' + esc(ud.countCode) + "</strong></td><td>" + esc(ud.countType + " · " + ud.countDate) + '</td><td class="num tabular-nums" style="color:var(--red-700);font-weight:600;">' + formatSigned(ud.discrepancyFull) + " / " + formatSigned(ud.discrepancyEmpty) + " / " + formatSigned(ud.discrepancyDamaged) + '</td><td><a href="stock-count.html">Investigate</a></td></tr>';
+                  return '<tr><td><strong>' + esc(ud.countCode) + '</strong></td><td data-label="Type / Date">' + esc(ud.countType + " · " + ud.countDate) + '</td><td data-label="Diff (F / E / D)" class="num tabular-nums" style="color:var(--red-700);font-weight:600;">' + formatSigned(ud.discrepancyFull) + " / " + formatSigned(ud.discrepancyEmpty) + " / " + formatSigned(ud.discrepancyDamaged) + '</td><td data-label="Action"><a href="stock-count.html">Investigate</a></td></tr>';
                 }).join("") +
                 "</tbody></table></div>";
 

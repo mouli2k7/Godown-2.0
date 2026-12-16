@@ -4,6 +4,7 @@ const cookieParser = require("cookie-parser");
 
 const { attachSessionUser, requireAuth, requireRole, renderStatusHtml } = require("./middleware/auth");
 const { createLoginRateLimiter } = require("./middleware/rateLimit");
+const { securityHeaders, createCsrfProtection } = require("./middleware/security");
 const { createAuthRouter } = require("./routes/auth");
 const { createUsersRouter } = require("./routes/users");
 const { createAuditRouter } = require("./routes/audit");
@@ -28,8 +29,33 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   const app = express();
   const projectRoot = rootDir || path.resolve(__dirname, "../..");
 
-  app.use(express.json());
+  app.disable("x-powered-by");
+  if (config.trustProxy !== undefined && config.trustProxy !== false) {
+    app.set("trust proxy", config.trustProxy);
+  }
+
+  app.use(securityHeaders({ isProduction: Boolean(config.isProduction) }));
+  app.use(express.json({ limit: "256kb" }));
   app.use(cookieParser());
+
+  app.get("/health", async (req, res) => {
+    try {
+      await pool.query("SELECT 1");
+      return res.json({
+        status: "ok",
+        database: "connected",
+        scannerMode: scannerAdapter.mode,
+        uptimeSeconds: Math.round(process.uptime()),
+        timestamp: new Date().toISOString()
+      });
+    } catch (err) {
+      return res.status(503).json({
+        status: "error",
+        database: "unavailable",
+        timestamp: new Date().toISOString()
+      });
+    }
+  });
 
   app.use("/assets", express.static(path.join(projectRoot, "assets")));
 
@@ -40,6 +66,8 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
       cookieName: config.cookieName
     })
   );
+
+  app.use("/api", createCsrfProtection({ cookieName: config.csrfCookieName || "hpg_csrf" }));
 
   const loginRateLimiter = createLoginRateLimiter(loginRateLimitOptions);
 
@@ -175,14 +203,22 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     res.sendFile(path.join(projectRoot, "pages", "planning.html"));
   });
 
-  // Global error handler
+  // Global error handler (never expose stack traces, passwords, or tokens)
   app.use((err, req, res, next) => {
     if (err && err.type === "entity.parse.failed") {
       return res.status(400).json({ error: "Invalid JSON request body." });
     }
-    console.error("Unhandled server error:", err);
+    if (err && err.type === "entity.too.large") {
+      return res.status(413).json({ error: "Request body is too large." });
+    }
+    console.error("Server error:", {
+      method: req.method,
+      path: req.path,
+      code: err && err.code ? String(err.code) : "INTERNAL_ERROR",
+      message: err && err.message ? String(err.message) : "Unexpected error"
+    });
     if (req.path.startsWith("/api/")) {
-      return res.status(500).json({ error: "Internal server error." });
+      return res.status(500).json({ error: "Request could not be completed. Nothing was saved." });
     }
     return res.status(500).send("Internal server error.");
   });

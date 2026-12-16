@@ -3,14 +3,17 @@ const express = require("express");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { insertAuditLog } = require("../services/auditService");
 const { toSafeUser, findUserByParam } = require("../services/userService");
+const { encryptAesGcm } = require("../utils/cryptoBox");
 
 const FINGER_POSITIONS = ["thumb", "index", "middle"];
 
 function protectTemplate(rawTemplate, secret) {
-  return crypto
-    .createHmac("sha256", secret || "hpg-template-protect")
+  const keyMaterial = secret || "hpg-template-protect";
+  const digest = crypto
+    .createHmac("sha256", keyMaterial)
     .update(String(rawTemplate))
     .digest("hex");
+  return encryptAesGcm(`${digest}:${String(rawTemplate)}`, keyMaterial, "hpg-biometric-template-v1");
 }
 
 function formatFingerList(rows) {
@@ -187,7 +190,7 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
       const alreadyEnrolled = existingRes.rows.length > 0;
       const templateHash = protectTemplate(
         `${target.employee_code}:${fingerPosition}:${scanRes.protectedTemplate}`,
-        config.sessionSecret
+        config.biometricKey || config.sessionSecret
       );
       const isSimulated = Boolean(scanRes.isSimulated);
 

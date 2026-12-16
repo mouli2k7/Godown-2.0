@@ -129,6 +129,12 @@
       }
 
       if (serverMode) {
+        // Never expose prototype sample accounts or passcodes in server/production mode.
+        var protoHelpEl = document.getElementById("login-proto-help");
+        if (protoHelpEl && protoHelpEl.parentNode) protoHelpEl.parentNode.removeChild(protoHelpEl);
+        var sampleSecEl = document.getElementById("sample-accounts-section");
+        if (sampleSecEl && sampleSecEl.parentNode) sampleSecEl.parentNode.removeChild(sampleSecEl);
+
         // If already authenticated on the server, go straight to dashboard.
         window.HPG_API.getCurrentUser().then(function (user) {
           if (user) {

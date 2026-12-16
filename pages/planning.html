@@ -187,7 +187,7 @@
                   var acts = o.status === "pending"
                     ? '<div class="cluster"><button type="button" class="btn btn-secondary" data-ord-status="fulfilled" data-ord-id="' + esc(o.id) + '">Fulfill</button><button type="button" class="btn btn-danger" data-ord-status="cancelled" data-ord-id="' + esc(o.id) + '">Cancel</button></div>'
                     : '<button type="button" class="btn btn-secondary" data-ord-status="pending" data-ord-id="' + esc(o.id) + '">Reopen</button>';
-                  return "<tr><td><strong>" + esc(o.orderCode) + '</strong></td><td class="tabular-nums">' + esc(o.targetDate) + '</td><td class="num tabular-nums"><strong>' + Number(o.fullQuantity) + "</strong></td><td>" + esc(o.notes || "—") + '</td><td><span class="' + b + '">' + esc(o.status) + "</span></td><td>" + acts + "</td></tr>";
+                  return "<tr><td><strong>" + esc(o.orderCode) + '</strong></td><td data-label="Target date" class="tabular-nums">' + esc(o.targetDate) + '</td><td data-label="Full qty" class="num tabular-nums"><strong>' + Number(o.fullQuantity) + '</strong></td><td data-label="Note">' + esc(o.notes || "—") + '</td><td data-label="Status"><span class="' + b + '">' + esc(o.status) + '</span></td><td data-label="Action">' + acts + "</td></tr>";
                 }).join("") +
                 "</tbody></table></div>";
 
@@ -214,7 +214,7 @@
                   } else {
                     acts = '<span class="muted">—</span>';
                   }
-                  return "<tr><td><strong>" + esc(i.incomingCode) + '</strong>' + (i.notes ? '<div class="type-caption">' + esc(i.notes) + "</div>" : "") + '</td><td class="tabular-nums">' + esc(i.expectedDate) + '</td><td class="num tabular-nums"><strong>' + Number(i.fullQuantity) + '</strong></td><td class="num tabular-nums">' + recvCell + "</td><td>" + diffCell + "</td><td>" + esc(i.movementType === "plant_refill_return" ? "Refill return" : "New plant receipt") + '</td><td><span class="' + b + '">' + esc(lbl) + '</span></td><td class="tabular-nums">' + esc(i.receivedTransactionId || "—") + "</td><td>" + acts + "</td></tr>";
+                  return "<tr><td><strong>" + esc(i.incomingCode) + '</strong>' + (i.notes ? '<div class="type-caption">' + esc(i.notes) + "</div>" : "") + '</td><td data-label="Expected date" class="tabular-nums">' + esc(i.expectedDate) + '</td><td data-label="Expected qty" class="num tabular-nums"><strong>' + Number(i.fullQuantity) + '</strong></td><td data-label="Received qty" class="num tabular-nums">' + recvCell + '</td><td data-label="Difference">' + diffCell + '</td><td data-label="Receipt type">' + esc(i.movementType === "plant_refill_return" ? "Refill return" : "New plant receipt") + '</td><td data-label="Status"><span class="' + b + '">' + esc(lbl) + '</span></td><td data-label="Ledger ref" class="tabular-nums">' + esc(i.receivedTransactionId || "—") + '</td><td data-label="Action">' + acts + "</td></tr>";
                 }).join("") +
                 "</tbody></table></div>";
 

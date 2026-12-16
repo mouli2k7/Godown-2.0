@@ -387,5 +387,19 @@
       Internal operations system for [Dealership name], HP Gas dealer, Rajahmundry. Not an official HPCL application.
     </div>
   </footer>
+  <script src="assets/js/seed-data.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script>
+    (function () {
+      if (window.HPG_API && window.HPG_API.isServerMode()) {
+        document.querySelectorAll(".proto-only").forEach(function (el) {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        });
+        window.HPG_API.getCurrentUser().then(function (u) {
+          window.location.replace(u ? "pages/dashboard.html" : "pages/login.html");
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

@@ -2,10 +2,21 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const { createSession, deleteSession } = require("../services/sessionService");
 const { requireAuth } = require("../middleware/auth");
+const { issueCsrfCookie } = require("../middleware/security");
 const { toSafeUser, makeInitials, USER_SELECT_COLS } = require("../services/userService");
+
+const DUMMY_PASSWORD_HASH = "$2a$10$7EqJtq98hPqEX7fNZaFWoO5r5v4uJ8V5Q0p6zJ5g8iL7xM5xP3xK2";
 
 function createAuthRouter({ pool, config, loginRateLimiter }) {
   const router = express.Router();
+
+  router.get("/csrf", (req, res) => {
+    const csrfToken = issueCsrfCookie(req, res, {
+      cookieName: config.csrfCookieName || "hpg_csrf",
+      isProduction: config.isProduction
+    });
+    return res.json({ csrfToken });
+  });
 
   router.post("/login", loginRateLimiter, async (req, res, next) => {
     try {
@@ -29,20 +40,20 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
         [identifier]
       );
 
-      if (result.rows.length === 0) {
+      const userRow = result.rows[0] || null;
+      const passwordMatches = await bcrypt.compare(
+        password,
+        userRow ? userRow.password_hash : DUMMY_PASSWORD_HASH
+      );
+
+      if (!userRow || !passwordMatches) {
         return res.status(401).json({ error: "Invalid username or password." });
       }
 
-      const userRow = result.rows[0];
       if (!userRow.active) {
         return res.status(403).json({
           error: "This account is inactive. Ask the administrator to reactivate it."
         });
-      }
-
-      const passwordMatches = await bcrypt.compare(password, userRow.password_hash);
-      if (!passwordMatches) {
-        return res.status(401).json({ error: "Invalid username or password." });
       }
 
       const { rawToken, expiresAt } = await createSession(
