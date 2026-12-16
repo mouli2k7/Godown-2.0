@@ -569,6 +569,16 @@ async function recordLedgerMovement(pool, payload, actor) {
   }
 
   const relatedTripId = payload.relatedTripId ? String(payload.relatedTripId).trim() : null;
+  const incomingStockRaw =
+    payload.incomingStockId !== undefined && payload.incomingStockId !== null && String(payload.incomingStockId).trim() !== ""
+      ? String(payload.incomingStockId).trim()
+      : null;
+  if (incomingStockRaw && !["plant_full_receipt", "plant_refill_return"].includes(movementType)) {
+    return {
+      status: 400,
+      error: "Only plant full receipt or refill return movements can be linked to an incoming plant entry."
+    };
+  }
 
   const client = await pool.connect();
   try {
@@ -652,6 +662,34 @@ async function recordLedgerMovement(pool, payload, actor) {
       }
     }
 
+    let incomingRecord = null;
+    if (incomingStockRaw !== null) {
+      const isNum = /^\d+$/.test(incomingStockRaw);
+      const incRes = isNum
+        ? await client.query("SELECT * FROM incoming_stock WHERE id = $1 LIMIT 1", [Number(incomingStockRaw)])
+        : await client.query("SELECT * FROM incoming_stock WHERE LOWER(incoming_code) = LOWER($1) LIMIT 1", [incomingStockRaw]);
+      if (incRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return { status: 404, error: "Selected incoming stock entry was not found." };
+      }
+      incomingRecord = incRes.rows[0];
+      if (incomingRecord.status === "received" || incomingRecord.status === "cancelled") {
+        await client.query("ROLLBACK");
+        return {
+          status: 409,
+          error: `Incoming entry ${incomingRecord.incoming_code || incomingRecord.id} is already ${incomingRecord.status} and cannot be linked again.`
+        };
+      }
+      const expectedMt = incomingRecord.movement_type || "plant_full_receipt";
+      if (expectedMt !== movementType) {
+        await client.query("ROLLBACK");
+        return {
+          status: 400,
+          error: `Incoming entry ${incomingRecord.incoming_code || incomingRecord.id} is for ${expectedMt}, not ${movementType}.`
+        };
+      }
+    }
+
     const cylinderStatus = deriveCylinderStatus(fromCategory, toCategory);
     const auditAction =
       movementType === "opening_stock"
@@ -668,12 +706,12 @@ async function recordLedgerMovement(pool, payload, actor) {
     const auditRow = await insertAuditLog(client, {
       actor,
       action: auditAction,
-      entity: countRecord ? countRecord.count_code : "STOCK_LEDGER",
+      entity: countRecord ? countRecord.count_code : incomingRecord ? (incomingRecord.incoming_code || `INC-${incomingRecord.id}`) : "STOCK_LEDGER",
       oldValue: fromCategory ? `${CATEGORY_LABELS[fromCategory]}: ${balances[fromCategory]}` : "None",
-      newValue: `${rule.label}: ${flowText}${notes ? ` (${notes})` : ""}`,
+      newValue: `${rule.label}: ${flowText}${incomingRecord ? ` (Linked ${incomingRecord.incoming_code || incomingRecord.id}; expected ${incomingRecord.full_quantity}, received ${quantity})` : ""}${notes ? ` (${notes})` : ""}`,
       summary: `${actor.name} recorded ${rule.label.toLowerCase()} (${flowText})${
         relatedEmployee ? ` for ${relatedEmployee.name} (${relatedEmployee.employee_code})` : ""
-      }.`
+      }${incomingRecord ? ` and linked ${incomingRecord.incoming_code || incomingRecord.id}` : ""}.`
     });
     const auditRef = auditRow.entry_code || `AUD-${String(Number(auditRow.id)).padStart(4, "0")}`;
 
@@ -716,6 +754,39 @@ async function recordLedgerMovement(pool, payload, actor) {
       );
     }
 
+    let linkedIncoming = null;
+    if (incomingRecord) {
+      const incUpd = await client.query(
+        `UPDATE incoming_stock
+         SET status = 'received',
+             received_ledger_entry_id = $1,
+             received_quantity = $2,
+             received_by = $3,
+             received_at = NOW()
+         WHERE id = $4 AND status IN ('expected', 'confirmed')
+         RETURNING id, incoming_code, full_quantity, received_quantity, status`,
+        [Number(insertRes.rows[0].id), quantity, Number(actor.id), Number(incomingRecord.id)]
+      );
+      if (!incUpd.rows || incUpd.rows.length === 0) {
+        const conflictErr = new Error(
+          `Incoming entry ${incomingRecord.incoming_code || incomingRecord.id} could not be linked because it was already updated.`
+        );
+        conflictErr.httpStatus = 409;
+        throw conflictErr;
+      }
+      const linkedRow = incUpd.rows[0];
+      const expectedQty = Number(linkedRow.full_quantity);
+      const actualQty = Number(linkedRow.received_quantity);
+      linkedIncoming = {
+        id: Number(linkedRow.id),
+        incomingCode: linkedRow.incoming_code || `INC-${String(Number(linkedRow.id)).padStart(4, "0")}`,
+        expectedQuantity: expectedQty,
+        receivedQuantity: actualQty,
+        variance: actualQty - expectedQty,
+        status: linkedRow.status
+      };
+    }
+
     const updatedBalances = await computeBalances(client);
     await client.query("COMMIT");
 
@@ -723,10 +794,14 @@ async function recordLedgerMovement(pool, payload, actor) {
       status: 201,
       duplicate: false,
       entry: formatLedgerRow(insertRes.rows[0], userMap),
-      balances: updatedBalances
+      balances: updatedBalances,
+      linkedIncoming
     };
   } catch (err) {
     await client.query("ROLLBACK");
+    if (err.httpStatus) {
+      return { status: err.httpStatus, error: err.message };
+    }
     throw err;
   } finally {
     client.release();

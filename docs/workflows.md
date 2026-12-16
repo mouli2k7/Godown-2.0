@@ -130,6 +130,9 @@ flowchart TD
 
 ## 6. Daily Overview and Next-Day Stock Planning Workflow (Phase 6)
 
+- **Daily boundaries & dispatch trap:** Days run in `Asia/Kolkata` (`IST`). Because returned-undelivered full cylinders can be dispatched again on a later trip, the daily report and agent performance views show both **Dispatched on trips** (total loaded out) and **Net taken** (`dispatched - returned undelivered`), and self-check closing full/empty balances against the stock ledger.
+- **Orders & incoming stock:** Pending orders track full cylinder quantities only (no customer-level or agent order assignment). Plant incoming entries start as `expected` (not counted) or `confirmed` (counted in guaranteed supply). When a plant receipt (`plant_full_receipt` or `plant_refill_return`) is recorded on `stock-ledger.html`, the godown manager or admin can link the matching open `incoming_stock` entry (or choose "No matching entry"); linking marks `incoming_stock` as `received` with the actual quantity in the **same** database transaction, preserves the original expected quantity so short/over variances display on `planning.html`, blocks re-linking received/cancelled entries (`409`), and warns on `planning.html` if today's ledger has unlinked plant receipts while open incoming entries of that type exist.
+
 ```mermaid
 flowchart LR
     A["Available Full Stock (ledger)"] --> D["Projected Available = Available + Confirmed Incoming"]

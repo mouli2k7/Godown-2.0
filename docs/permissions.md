@@ -105,3 +105,18 @@
 | `PUT` / `PATCH` / `DELETE` on `/api/trips/:id`, `/api/stock/ledger/:id`, `/api/stock/movements/:id` | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `403` *(locked)* | `401` |
 | `GET /pages/audit-log.html`, `GET /api/audit-log` (date, person, type, entity filters) | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
 | Manual dispatch/return confirmation without fingerprint (`manualConfirm=true`) | Yes *(with reason)* | `403` | `403` | `403` | `403` | `403` | `401` |
+
+---
+
+## 8. Phase 6 Server & Page Access Enforcement (Daily Dashboard, Agent Performance & Planning, Proposed Defaults)
+
+> *Original README note:* Initial access is **admin only**; whether `godown_manager` / `godown` receive a limited view later remains **TBD**.
+
+| Route / Endpoint | Admin | Godown Manager *(Proposed)* | Godown Staff | Office Staff | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|---|
+| `GET /pages/daily-report.html`, `GET /api/reports/daily` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/agent-performance.html`, `GET /api/reports/agent-performance` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /pages/planning.html`, `GET /api/planning` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /api/planning/open-incoming` (minimal read-only open list: code, expected date, qty) | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/planning/orders`, `POST /api/planning/orders/:id/status`, `POST /api/planning/settings` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/planning/incoming`, `POST /api/planning/incoming/:id/confirm`, `/cancel`, `/receive` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |

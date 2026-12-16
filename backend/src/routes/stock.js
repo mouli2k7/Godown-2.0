@@ -55,6 +55,7 @@ function createStockRouter({ pool }) {
       return res.status(result.status).json({
         entry: result.entry,
         balances: result.balances,
+        linkedIncoming: result.linkedIncoming || null,
         duplicate: Boolean(result.duplicate)
       });
     } catch (err) {

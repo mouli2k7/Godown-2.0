@@ -59,6 +59,9 @@
     trips: ["admin", "godown_manager", "godown", "office", "delivery"],
     "trip-detail": ["admin", "godown_manager", "godown", "office", "delivery"],
     corrections: ["admin", "godown_manager", "godown", "office", "delivery"],
+    "daily-report": ["admin"],
+    "agent-performance": ["admin"],
+    planning: ["admin"],
     "audit-log": ["admin"]
   };
 
@@ -140,6 +143,24 @@
       label: "My profile",
       href: "staff-profile.html",
       roles: ["office", "godown", "godown_manager", "delivery", "driver"]
+    },
+    {
+      pageKey: "daily-report",
+      label: "Daily report",
+      href: "daily-report.html",
+      roles: ["admin"]
+    },
+    {
+      pageKey: "agent-performance",
+      label: "Agent performance",
+      href: "agent-performance.html",
+      roles: ["admin"]
+    },
+    {
+      pageKey: "planning",
+      label: "Stock planning",
+      href: "planning.html",
+      roles: ["admin"]
     },
     {
       pageKey: "audit-log",

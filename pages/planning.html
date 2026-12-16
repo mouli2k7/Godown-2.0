@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Stock planning — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      function makeKey(prefix) {
+        if (window.crypto && typeof window.crypto.randomUUID === "function") {
+          return prefix + "-" + window.crypto.randomUUID();
+        }
+        return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "planning",
+        pageTitle: "Stock planning"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var orderKey = makeKey("ord");
+        var incomingKey = makeKey("inc");
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Next-day stock planning</h1>" +
+          '<p class="page-subtitle">Compare ledger-available full cylinders and confirmed plant arrivals against pending next-day order quantities.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a class="btn btn-secondary" href="daily-report.html">Daily report</a>' +
+          '<a class="btn btn-secondary" href="stock.html">Stock balances</a>' +
+          "</div>" +
+          "</div>" +
+          '<div id="planning-summary-wrap"></div>' +
+          '<div id="planning-forms-wrap"></div>' +
+          '<div id="planning-tables-wrap"></div>';
+
+        var summaryWrap = document.getElementById("planning-summary-wrap");
+        var formsWrap = document.getElementById("planning-forms-wrap");
+        var tablesWrap = document.getElementById("planning-tables-wrap");
+
+        function loadPlanning() {
+          window.HPG_API.getPlanningOverview().then(function (res) {
+            if (!res.ok) {
+              summaryWrap.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning + "<span>" + esc(res.error || "Could not load stock planning.") + "</span></div></div>";
+              return;
+            }
+
+            var d = res.data;
+            var s = d.summary;
+            var orders = d.orders || [];
+            var incoming = d.incoming || [];
+            var defDate = d.defaultTargetDate || "";
+
+            var readinessBanner = s.isReady
+              ? '<div class="alert alert-info" style="margin-bottom:var(--space-5);"><div class="alert-body">' +
+                ui.ICONS.check +
+                "<span><strong>Ready for next day:</strong> Guaranteed supply (" + Number(s.guaranteedSupply) + " full) covers pending demand (" + Number(s.pendingDemand) + ")" +
+                (s.safetyBuffer > 0 ? " plus safety buffer (" + Number(s.safetyBuffer) + ")" : "") +
+                ". Projected balance after demand: " + (s.projectedBalance >= 0 ? "+" : "") + Number(s.projectedBalance) + " full cylinder(s).</span></div></div>"
+              : '<div class="alert alert-error" role="alert" style="margin-bottom:var(--space-5);"><div class="alert-body">' +
+                ui.ICONS.warning +
+                "<span><strong>Shortfall alert — Not ready for next day:</strong> Additional <strong>" + Number(s.additionalNeeded) + "</strong> full cylinder(s) needed (" +
+                Number(s.availableFull) + " available + " + Number(s.confirmedIncoming) + " confirmed incoming against " + Number(s.pendingDemand) + " demand" +
+                (s.safetyBuffer > 0 ? " + " + Number(s.safetyBuffer) + " buffer" : "") +
+                ").</span></div></div>";
+
+            var unlinkedWarnings = d.unlinkedReceiptWarnings || [];
+            var unlinkedBanner = unlinkedWarnings.length === 0
+              ? ""
+              : unlinkedWarnings
+                  .map(function (w) {
+                    var receiptsList = (w.unlinkedEntries || [])
+                      .map(function (u) { return u.transactionId + " (+" + Number(u.quantity) + " full)"; })
+                      .join(", ");
+                    return (
+                      '<div class="alert alert-error" role="alert" style="margin-bottom:var(--space-4);">' +
+                      '<div class="alert-body">' +
+                      ui.ICONS.warning +
+                      "<span><strong>Possible double-count risk:</strong> " +
+                      esc(w.message) +
+                      (receiptsList ? " Unlinked ledger receipt(s): <strong>" + esc(receiptsList) + "</strong>." : "") +
+                      "</span></div></div>"
+                    );
+                  })
+                  .join("");
+
+            summaryWrap.innerHTML =
+              unlinkedBanner +
+              readinessBanner +
+              '<section class="section">' +
+              '<div class="tally">' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(s.availableFull) + '</div><div class="tally-label">Available full (ledger)</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(s.confirmedIncoming) + '</div><div class="tally-label">Confirmed incoming</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums" style="color:var(--ink-muted);">' + Number(s.expectedIncoming) + '</div><div class="tally-label">Expected incoming (not counted)</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(s.pendingDemand) + '</div><div class="tally-label">Pending demand (' + Number(s.pendingOrdersCount) + ' orders)</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(s.safetyBuffer) + '</div><div class="tally-label">Safety buffer</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums"' + (!s.isReady ? ' style="color:var(--red-700);"' : "") + ">" + Number(s.projectedBalance) + '</div><div class="tally-label">Projected balance</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums"' + (s.additionalNeeded > 0 ? ' style="color:var(--red-700);"' : "") + ">" + Number(s.additionalNeeded) + '</div><div class="tally-label">Additional needed</div></div>' +
+              "</div>" +
+              '<div class="panel" style="margin-top:var(--space-4);">' +
+              '<h3>Readiness calculation</h3>' +
+              '<div class="review-summary" style="margin-top:var(--space-3);">' +
+              '<div class="review-row"><span class="review-label">Available full cylinders (from stock ledger)</span><span class="review-value tabular-nums">' + Number(s.availableFull) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">+ Confirmed incoming full cylinders</span><span class="review-value tabular-nums">+' + Number(s.confirmedIncoming) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">= Guaranteed supply</span><span class="review-value tabular-nums"><strong>' + Number(s.guaranteedSupply) + "</strong></span></div>" +
+              '<div class="review-row"><span class="review-label">- Pending next-day demand</span><span class="review-value tabular-nums">-' + Number(s.pendingDemand) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">= Projected balance</span><span class="review-value tabular-nums"><strong>' + Number(s.projectedBalance) + "</strong></span></div>" +
+              '<div class="review-row"><span class="review-label">Safety buffer target</span><span class="review-value tabular-nums">' + Number(s.safetyBuffer) + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Dealership ready for next day?</span><span class="review-value">' + (s.isReady ? '<span class="badge badge-confirmed">Yes — Ready</span>' : '<span class="badge badge-error">No — Shortfall ' + Number(s.additionalNeeded) + "</span>") + "</span></div>" +
+              '<div class="review-row"><span class="review-label">Expected incoming (not yet confirmed)</span><span class="review-value tabular-nums muted">' + Number(s.expectedIncoming) + " (never counted as guaranteed)</span></div>" +
+              "</div>" +
+              "</div>" +
+              "</section>";
+
+            formsWrap.innerHTML =
+              '<section class="section">' +
+              '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--space-4);">' +
+              '<form id="order-form" class="panel form-stack" novalidate>' +
+              "<h3>Add pending next-day order</h3>" +
+              '<p class="type-caption">Enter required full cylinder quantities only (no customer-level or agent assignment).</p>' +
+              '<div id="order-err" class="alert alert-error is-hidden"><div class="alert-body">' + ui.ICONS.warning + '<span id="order-err-text"></span></div></div>' +
+              '<div class="field"><label class="field-label" for="ord-date">Target date (IST)</label><input id="ord-date" class="field-control" type="date" value="' + esc(defDate) + '" required></div>' +
+              '<div class="field"><label class="field-label" for="ord-qty">Full cylinders required</label><input id="ord-qty" class="field-control tabular-nums" type="number" min="1" step="1" required placeholder="e.g. 80"></div>' +
+              '<div class="field"><label class="field-label" for="ord-notes">Note (optional)</label><input id="ord-notes" class="field-control" type="text" placeholder="Route or booking summary"></div>' +
+              '<button type="submit" id="ord-submit" class="btn btn-primary">Add pending order</button>' +
+              "</form>" +
+              '<form id="incoming-form" class="panel form-stack" novalidate>' +
+              "<h3>Add plant incoming stock</h3>" +
+              '<p class="type-caption">Expected entries stay separate and are never counted until Confirmed. Mark Arrived to post to ledger once.</p>' +
+              '<div id="inc-err" class="alert alert-error is-hidden"><div class="alert-body">' + ui.ICONS.warning + '<span id="inc-err-text"></span></div></div>' +
+              '<div class="field"><label class="field-label" for="inc-date">Expected date (IST)</label><input id="inc-date" class="field-control" type="date" value="' + esc(defDate) + '" required></div>' +
+              '<div class="field"><label class="field-label" for="inc-qty">Full cylinders quantity</label><input id="inc-qty" class="field-control tabular-nums" type="number" min="1" step="1" required placeholder="e.g. 15"></div>' +
+              '<div class="field"><label class="field-label" for="inc-status">Confirmation status</label><select id="inc-status" class="field-control"><option value="expected">Expected (not counted yet)</option><option value="confirmed">Confirmed (guaranteed supply)</option></select></div>' +
+              '<div class="field"><label class="field-label" for="inc-mov">Receipt type on arrival</label><select id="inc-mov" class="field-control"><option value="plant_full_receipt">New full receipt from plant</option><option value="plant_refill_return">Returned from refilling (at plant -> full)</option></select></div>' +
+              '<div class="field"><label class="field-label" for="inc-notes">Note (optional)</label><input id="inc-notes" class="field-control" type="text" placeholder="Plant invoice or truck note"></div>' +
+              '<button type="submit" id="inc-submit" class="btn btn-primary">Save incoming entry</button>' +
+              "</form>" +
+              '<form id="buffer-form" class="panel form-stack" novalidate>' +
+              "<h3>Safety buffer</h3>" +
+              '<p class="type-caption">Optional extra full cylinders reserved at the godown before marking the next day ready.</p>' +
+              '<div class="field"><label class="field-label" for="buf-qty">Desired safety buffer (full cylinders)</label><input id="buf-qty" class="field-control tabular-nums" type="number" min="0" step="1" value="' + Number(s.safetyBuffer) + '" required></div>' +
+              '<button type="submit" id="buf-submit" class="btn btn-secondary">Save safety buffer</button>' +
+              "</form>" +
+              "</div>" +
+              "</section>";
+
+            var ordRows = orders.length === 0
+              ? '<div class="empty-state"><p>No planning orders recorded yet.</p></div>'
+              : '<div class="ledger-wrap"><table class="ledger ledger-responsive"><caption class="ledger-caption">Pending &amp; completed planning orders (' + orders.length + ')</caption>' +
+                '<thead><tr><th scope="col">Order</th><th scope="col">Target date</th><th scope="col" class="num">Full qty</th><th scope="col">Note</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead><tbody>' +
+                orders.map(function (o) {
+                  var b = o.status === "fulfilled" ? "badge badge-confirmed" : o.status === "cancelled" ? "badge badge-error" : "badge badge-pending";
+                  var acts = o.status === "pending"
+                    ? '<div class="cluster"><button type="button" class="btn btn-secondary" data-ord-status="fulfilled" data-ord-id="' + esc(o.id) + '">Fulfill</button><button type="button" class="btn btn-danger" data-ord-status="cancelled" data-ord-id="' + esc(o.id) + '">Cancel</button></div>'
+                    : '<button type="button" class="btn btn-secondary" data-ord-status="pending" data-ord-id="' + esc(o.id) + '">Reopen</button>';
+                  return "<tr><td><strong>" + esc(o.orderCode) + '</strong></td><td class="tabular-nums">' + esc(o.targetDate) + '</td><td class="num tabular-nums"><strong>' + Number(o.fullQuantity) + "</strong></td><td>" + esc(o.notes || "—") + '</td><td><span class="' + b + '">' + esc(o.status) + "</span></td><td>" + acts + "</td></tr>";
+                }).join("") +
+                "</tbody></table></div>";
+
+            var incRows = incoming.length === 0
+              ? '<div class="empty-state"><p>No incoming plant shipments recorded yet.</p></div>'
+              : '<div class="ledger-wrap"><table class="ledger ledger-responsive"><caption class="ledger-caption">Incoming stock from filling plant (' + incoming.length + ')</caption>' +
+                '<thead><tr><th scope="col">Ref</th><th scope="col">Expected date</th><th scope="col" class="num">Expected qty</th><th scope="col" class="num">Received qty</th><th scope="col">Difference</th><th scope="col">Receipt type</th><th scope="col">Status</th><th scope="col">Ledger ref</th><th scope="col">Action</th></tr></thead><tbody>' +
+                incoming.map(function (i) {
+                  var b = i.status === "confirmed" ? "badge badge-info" : i.status === "received" ? "badge badge-confirmed" : i.status === "cancelled" ? "badge badge-error" : "badge badge-pending";
+                  var lbl = i.status === "expected" ? "Expected (not counted)" : i.status;
+                  var recvCell = i.receivedQuantity !== null && i.receivedQuantity !== undefined ? Number(i.receivedQuantity) : "—";
+                  var diffCell = '<span class="muted">—</span>';
+                  if (i.receivedQuantity !== null && i.receivedQuantity !== undefined) {
+                    var v = Number(i.receivedQuantity) - Number(i.fullQuantity);
+                    if (v < 0) diffCell = '<span class="badge badge-error">Short by ' + Math.abs(v) + "</span>";
+                    else if (v > 0) diffCell = '<span class="badge badge-pending">Over by ' + v + "</span>";
+                    else diffCell = '<span class="badge badge-confirmed">Exact match</span>';
+                  }
+                  var acts = "";
+                  if (i.status === "expected") {
+                    acts = '<div class="cluster"><button type="button" class="btn btn-secondary" data-inc-confirm="' + esc(i.id) + '">Confirm</button><button type="button" class="btn btn-primary" data-inc-receive="' + esc(i.id) + '">Mark arrived</button><button type="button" class="btn btn-danger" data-inc-cancel="' + esc(i.id) + '">Cancel</button></div>';
+                  } else if (i.status === "confirmed") {
+                    acts = '<div class="cluster"><button type="button" class="btn btn-primary" data-inc-receive="' + esc(i.id) + '">Mark arrived</button><button type="button" class="btn btn-danger" data-inc-cancel="' + esc(i.id) + '">Cancel</button></div>';
+                  } else {
+                    acts = '<span class="muted">—</span>';
+                  }
+                  return "<tr><td><strong>" + esc(i.incomingCode) + '</strong>' + (i.notes ? '<div class="type-caption">' + esc(i.notes) + "</div>" : "") + '</td><td class="tabular-nums">' + esc(i.expectedDate) + '</td><td class="num tabular-nums"><strong>' + Number(i.fullQuantity) + '</strong></td><td class="num tabular-nums">' + recvCell + "</td><td>" + diffCell + "</td><td>" + esc(i.movementType === "plant_refill_return" ? "Refill return" : "New plant receipt") + '</td><td><span class="' + b + '">' + esc(lbl) + '</span></td><td class="tabular-nums">' + esc(i.receivedTransactionId || "—") + "</td><td>" + acts + "</td></tr>";
+                }).join("") +
+                "</tbody></table></div>";
+
+            tablesWrap.innerHTML =
+              '<section class="section"><div class="section-header"><h2>Next-day orders</h2></div>' + ordRows + "</section>" +
+              '<section class="section"><div class="section-header"><h2>Plant incoming shipments</h2><p>Marking a shipment arrived posts it to the stock ledger and removes it from incoming count so it is never counted twice.</p></div>' + incRows + "</section>";
+
+            document.getElementById("order-form").addEventListener("submit", function (e) {
+              e.preventDefault();
+              var errBox = document.getElementById("order-err");
+              var errTxt = document.getElementById("order-err-text");
+              errBox.classList.add("is-hidden");
+              window.HPG_API.createPendingOrder({
+                targetDate: document.getElementById("ord-date").value,
+                fullQuantity: Number(document.getElementById("ord-qty").value),
+                notes: document.getElementById("ord-notes").value.trim(),
+                idempotencyKey: orderKey
+              }, shell.context.effectiveUser).then(function (r) {
+                if (!r.ok) { errTxt.textContent = r.error || "Could not add order."; errBox.classList.remove("is-hidden"); return; }
+                orderKey = makeKey("ord");
+                ui.showToast("Order added to next-day planning.", false);
+                loadPlanning();
+              });
+            });
+
+            document.getElementById("incoming-form").addEventListener("submit", function (e) {
+              e.preventDefault();
+              var errBox = document.getElementById("inc-err");
+              var errTxt = document.getElementById("inc-err-text");
+              errBox.classList.add("is-hidden");
+              window.HPG_API.createIncomingStock({
+                expectedDate: document.getElementById("inc-date").value,
+                fullQuantity: Number(document.getElementById("inc-qty").value),
+                status: document.getElementById("inc-status").value,
+                movementType: document.getElementById("inc-mov").value,
+                notes: document.getElementById("inc-notes").value.trim(),
+                idempotencyKey: incomingKey
+              }, shell.context.effectiveUser).then(function (r) {
+                if (!r.ok) { errTxt.textContent = r.error || "Could not save incoming stock."; errBox.classList.remove("is-hidden"); return; }
+                incomingKey = makeKey("inc");
+                ui.showToast("Incoming plant entry saved.", false);
+                loadPlanning();
+              });
+            });
+
+            document.getElementById("buffer-form").addEventListener("submit", function (e) {
+              e.preventDefault();
+              window.HPG_API.updatePlanningSettings({
+                safetyBufferFull: Number(document.getElementById("buf-qty").value)
+              }).then(function (r) {
+                if (!r.ok) { ui.showToast(r.error || "Could not save buffer.", true); return; }
+                ui.showToast("Safety buffer updated.", false);
+                loadPlanning();
+              });
+            });
+
+            tablesWrap.querySelectorAll("[data-ord-status]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                btn.disabled = true;
+                window.HPG_API.updatePendingOrderStatus(btn.getAttribute("data-ord-id"), btn.getAttribute("data-ord-status")).then(function (r) {
+                  if (!r.ok) { ui.showToast(r.error || "Update failed.", true); btn.disabled = false; return; }
+                  loadPlanning();
+                });
+              });
+            });
+
+            tablesWrap.querySelectorAll("[data-inc-confirm]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                btn.disabled = true;
+                window.HPG_API.confirmIncomingStock(btn.getAttribute("data-inc-confirm")).then(function (r) {
+                  if (!r.ok) { ui.showToast(r.error || "Confirm failed.", true); btn.disabled = false; return; }
+                  ui.showToast("Incoming stock confirmed.", false);
+                  loadPlanning();
+                });
+              });
+            });
+
+            tablesWrap.querySelectorAll("[data-inc-cancel]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                btn.disabled = true;
+                window.HPG_API.cancelIncomingStock(btn.getAttribute("data-inc-cancel")).then(function (r) {
+                  if (!r.ok) { ui.showToast(r.error || "Cancel failed.", true); btn.disabled = false; return; }
+                  loadPlanning();
+                });
+              });
+            });
+
+            tablesWrap.querySelectorAll("[data-inc-receive]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                btn.disabled = true;
+                window.HPG_API.receiveIncomingStock(btn.getAttribute("data-inc-receive"), {}, shell.context.effectiveUser).then(function (r) {
+                  if (!r.ok) { ui.showToast(r.error || "Could not mark arrived.", true); btn.disabled = false; return; }
+                  ui.showToast("Shipment arrived and posted to stock ledger (" + r.data.ledgerEntry.transactionId + ").", false);
+                  loadPlanning();
+                });
+              });
+            });
+          });
+        }
+
+        loadPlanning();
+      });
+    })();
+  </script>
+</body>
+</html>

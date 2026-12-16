@@ -678,12 +678,12 @@ Initial access is **admin only**. Whether godown staff or others get a limited v
 
 ### Daily dashboard tasks
 
-- [ ] Record or confirm opening stock (full and empty, separately).
-- [ ] Calculate closing full and empty stock.
-- [ ] Display the daily operations summary.
-- [ ] Provide per-agent delivery statistics.
-- [ ] Compare system-calculated stock with physically counted stock and show differences.
-- [ ] Display unresolved discrepancies and pending trips.
+- [x] Record or confirm opening stock (full and empty, separately).
+- [x] Calculate closing full and empty stock.
+- [x] Display the daily operations summary.
+- [x] Provide per-agent delivery statistics.
+- [x] Compare system-calculated stock with physically counted stock and show differences.
+- [x] Display unresolved discrepancies and pending trips.
 
 ### Daily operations summary
 
@@ -719,10 +719,10 @@ These are starting formulas. The final inventory model must define how empties s
 
 ### Stock planning tasks
 
-- [ ] Build a page for authorized users (initially the admin) to enter pending orders.
-- [ ] Track which orders are assigned to delivery agents, if order-level tracking is implemented.
-- [ ] Compare available stock with demand and incoming stock.
-- [ ] Show shortages and the additional cylinders required.
+- [x] Build a page for authorized users (initially the admin) to enter pending orders.
+- [ ] Track which orders are assigned to delivery agents, if order-level tracking is implemented. *(Not implemented — omitted per Phase 6 decision: pending orders track cylinder quantities only, no customer-level or agent assignment.)*
+- [x] Compare available stock with demand and incoming stock.
+- [x] Show shortages and the additional cylinders required.
 
 ### Stock readiness inputs and outputs
 
@@ -1028,5 +1028,6 @@ hp-gas-management/
 | 1.1 (Phase 3) | December 2026 | Built Phase 3 Cylinder Stock Ledger (backend + frontend): [docs/inventory-model.md](docs/inventory-model.md) (6 categories + 10 double-entry movements + worked examples), `004_phase3_stock_ledger.sql` (append-only `stock_ledger_entries` with `UPDATE`/`DELETE` triggers and `physical_stock_counts`), `backend/src/services/stockService.js` & `backend/src/routes/stock.js` (ledger-derived balances, negative balance rejection, `idempotencyKey` duplicate protection, per-agent discrepancy breakdown, server RBAC), `pages/stock.html`, `pages/stock-ledger.html`, `pages/stock-count.html`, explicit `npm run seed:demo` script, updated `docs/permissions.md`, and `tests/phase3.test.js` |
 | `1.1 (Phase 4)` | December 2026 | Built Phase 4 Delivery Trips & Fingerprint Confirmation (backend + frontend): `005_phase4_trips.sql` & `006_trip_undelivered_reason.sql` (`trips` table with one-active-trip-per-agent constraint, idempotency keys, and optional `undelivered_reason`), `backend/src/services/tripService.js` & `backend/src/routes/trips.js` (atomic dispatch/return confirmation + ledger entries in one transaction, `delivered` & duration calculation, `SCANNER_MODE` enforcement, wrong-agent rejection, admin manual fallback, exception flagging), `pages/dispatch.html`, `pages/return.html`, `pages/trips.html`, `pages/trip-detail.html`, mobile bottom tabs, updated `docs/permissions.md` & `docs/workflows.md`, and `tests/phase4.test.js` (real scanner device integration still pending) |
 | 1.1 (Phase 5) | December 2026 | Built Phase 5 Correction Requests & Audit History (backend + frontend): `007_phase5_corrections.sql` (`correction_requests` with 1-pending-per-record index, `trip_revisions`, `entry_kind`/`reverses_entry_id`/`correction_request_id` on `stock_ledger_entries`, `corrected_after_close` flag on `physical_stock_counts`, and DB triggers blocking direct confirmed trip edits), `backend/src/services/correctionService.js` & `backend/src/routes/corrections.js` (locked direct edit endpoints `403`, negative-balance guard, atomic reversing + replacement entries, admin-initiated corrections through same mechanism, closing count discrepancy recomputation), `pages/corrections.html`, extended `pages/audit-log.html` (per-record & overall timelines with date/person/type/record filters), `pages/trip-detail.html` (`Corrected` badge + revision history), `pages/stock-count.html` (`Corrected after close` badge + recomputed diff), admin dashboard pending count, read-only `office` access to trips/ledger, updated `docs/permissions.md` & `docs/workflows.md`, and `tests/phase5.test.js` (attendance corrections remain TBD) |
+| 1.1 (Phase 6) | December 2026 | Built Phase 6 Daily Dashboard, Agent Performance & Stock Planning (backend + frontend, admin-only): `008_phase6_planning.sql` (`pending_orders`, `incoming_stock` with `expected`/`confirmed`/`received`/`cancelled`, `planning_settings`), `backend/src/services/reportService.js` & `routes/reports.js` (IST day boundaries, separate opening/closing full & empty stock, dispatch-trap `Dispatched on trips` vs `Net taken`, reconciliation self-check against ledger, physical count comparison & post-close flags, per-agent table), `backend/src/services/planningService.js` & `routes/planning.js` (unconfirmed expected stock excluded from guaranteed supply, atomic incoming arrival -> ledger entry without double-counting, configurable safety buffer, shortfall alert), `pages/daily-report.html`, `pages/agent-performance.html`, `pages/planning.html`, updated `docs/permissions.md`, `backend/scripts/seed-demo.js`, `assets/js/api.js` & `seed-data.js`, and `tests/phase6.test.js` |
 
 > Future additions should be appended without deleting earlier requirements. When a decision changes, document both the original idea and the new decision.

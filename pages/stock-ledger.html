@@ -196,6 +196,11 @@
             '<select id="mov-to" class="field-control"></select>' +
             "</div>" +
             '<div id="mov-flow-preview" class="type-caption" aria-live="polite"></div>' +
+            '<div id="mov-incoming-wrap" class="field" style="display:none;">' +
+            '<label class="field-label" for="mov-incoming">Link open incoming plant entry</label>' +
+            '<select id="mov-incoming" class="field-control"><option value="">No matching entry</option></select>' +
+            '<div class="type-caption">Prevents double-counting when this delivery was planned on Planning.</div>' +
+            "</div>" +
             '<div class="field">' +
             '<label class="field-label" for="mov-qty">Quantity</label>' +
             '<input id="mov-qty" class="field-control tabular-nums" type="number" min="1" step="1" required placeholder="e.g. 10">' +
@@ -343,8 +348,45 @@
             : "Notes (optional)";
 
           renderEmployeeOptions();
+          refreshOpenIncomingOptions();
           updateFlowPreview();
           if (preview) preview.style.color = "var(--ink-muted)";
+        }
+
+        function refreshOpenIncomingOptions() {
+          var wrap = document.getElementById("mov-incoming-wrap");
+          var sel = document.getElementById("mov-incoming");
+          var typeEl = document.getElementById("mov-type");
+          if (!wrap || !sel || !typeEl) return;
+          var mt = typeEl.value;
+          if (mt !== "plant_full_receipt" && mt !== "plant_refill_return") {
+            wrap.style.display = "none";
+            sel.innerHTML = '<option value="">No matching entry</option>';
+            return;
+          }
+          wrap.style.display = "block";
+          window.HPG_API.getOpenIncomingForReceipt(mt).then(function (res) {
+            if (!res.ok) {
+              sel.innerHTML = '<option value="">No matching entry</option>';
+              return;
+            }
+            var list = (res.data && res.data.entries) || [];
+            sel.innerHTML =
+              '<option value="">No matching entry</option>' +
+              list
+                .map(function (item) {
+                  return (
+                    '<option value="' +
+                    esc(item.id) +
+                    '" data-qty="' +
+                    Number(item.fullQuantity) +
+                    '">' +
+                    esc(item.incomingCode + " · " + item.expectedDate + " · Qty " + Number(item.fullQuantity)) +
+                    "</option>"
+                  );
+                })
+                .join("");
+          });
         }
 
         function updateFlowPreview() {
@@ -495,6 +537,19 @@
             });
           });
 
+          var movIncoming = document.getElementById("mov-incoming");
+          if (movIncoming) {
+            movIncoming.addEventListener("change", function () {
+              activeIdempotencyKey = createIdempotencyKey();
+              var opt = movIncoming.options[movIncoming.selectedIndex];
+              var q = opt ? opt.getAttribute("data-qty") : null;
+              var qtyEl = document.getElementById("mov-qty");
+              if (q && qtyEl && !qtyEl.value) {
+                qtyEl.value = q;
+              }
+            });
+          }
+
           form.addEventListener("submit", function (event) {
             event.preventDefault();
             if (isSubmitting) return;
@@ -506,6 +561,7 @@
               toCategory: movTo.value === "none" ? null : movTo.value,
               quantity: Number(document.getElementById("mov-qty").value),
               relatedEmployeeId: document.getElementById("mov-emp").value || null,
+              incomingStockId: movIncoming && movIncoming.value ? movIncoming.value : null,
               notes: document.getElementById("mov-notes").value.trim(),
               idempotencyKey: activeIdempotencyKey
             };
@@ -522,13 +578,22 @@
               if (!res.ok) {
                 errText.textContent = res.error || "Could not save movement.";
                 errBox.classList.remove("is-hidden");
+                refreshOpenIncomingOptions();
                 return;
               }
 
               activeIdempotencyKey = createIdempotencyKey();
               document.getElementById("mov-qty").value = "";
               document.getElementById("mov-notes").value = "";
-              ui.showToast(res.data && res.data.duplicate ? "Duplicate submit ignored; movement already recorded." : "Movement recorded in stock ledger.", false);
+              ui.showToast(
+                res.data && res.data.duplicate
+                  ? "Duplicate submit ignored; movement already recorded."
+                  : res.data && res.data.linkedIncoming
+                    ? "Movement recorded and linked to " + res.data.linkedIncoming.incomingCode + "."
+                    : "Movement recorded in stock ledger.",
+                false
+              );
+              refreshOpenIncomingOptions();
               loadLedger();
             });
           });

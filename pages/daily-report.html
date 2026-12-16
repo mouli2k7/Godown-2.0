@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily report — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      function todayIst() {
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit"
+        }).format(new Date());
+      }
+
+      function formatSigned(val) {
+        var n = Number(val || 0);
+        return n > 0 ? "+" + n : String(n);
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "daily-report",
+        pageTitle: "Daily report"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var params = new URLSearchParams(window.location.search);
+        var selectedDate = params.get("date") || todayIst();
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Daily operational report</h1>" +
+          '<p class="page-subtitle">Derived directly from confirmed ledger entries, trips, physical counts, and attendance in Asia/Kolkata (IST).</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a id="link-agent-perf" class="btn btn-secondary" href="agent-performance.html?date=' + encodeURIComponent(selectedDate) + '">Agent performance</a>' +
+          '<a class="btn btn-secondary" href="planning.html">Stock planning</a>' +
+          "</div>" +
+          "</div>" +
+          '<section class="section">' +
+          '<div class="filter-bar">' +
+          '<div class="field" style="max-width:220px;">' +
+          '<label class="field-label" for="report-date">Report date (IST)</label>' +
+          '<input id="report-date" class="field-control" type="date" value="' + esc(selectedDate) + '">' +
+          "</div>" +
+          '<div style="display:flex;align-items:flex-end;gap:var(--space-2);">' +
+          '<button type="button" id="report-today-btn" class="btn btn-secondary">Today</button>' +
+          '<button type="button" id="report-refresh-btn" class="btn btn-primary">Refresh report</button>' +
+          "</div>" +
+          "</div>" +
+          '<div id="daily-report-body"></div>' +
+          "</section>";
+
+        var dateInput = document.getElementById("report-date");
+        var bodyWrap = document.getElementById("daily-report-body");
+        var agentPerfLink = document.getElementById("link-agent-perf");
+
+        function renderCountRow(label, count, fallbackSystemFull, fallbackSystemEmpty) {
+          if (!count) {
+            return (
+              "<tr>" +
+              "<td><strong>" + esc(label) + "</strong></td>" +
+              '<td data-label="System full" class="num tabular-nums">' + Number(fallbackSystemFull) + "</td>" +
+              '<td data-label="Physical full" class="num muted">Not taken</td>' +
+              '<td data-label="Full diff" class="num muted">—</td>' +
+              '<td data-label="System empty" class="num tabular-nums">' + Number(fallbackSystemEmpty) + "</td>" +
+              '<td data-label="Physical empty" class="num muted">Not taken</td>' +
+              '<td data-label="Empty diff" class="num muted">—</td>' +
+              '<td data-label="Status"><span class="badge badge-pending">Pending count</span></td>' +
+              "</tr>"
+            );
+          }
+
+          var badge = count.status === "matched"
+            ? '<span class="badge badge-confirmed">' + ui.ICONS.check + "Matched</span>"
+            : count.status === "resolved"
+              ? '<span class="badge badge-info">' + ui.ICONS.check + "Resolved</span>"
+              : '<span class="badge badge-error">' + ui.ICONS.warning + "Discrepancy</span>";
+          if (count.correctedAfterClose) {
+            badge += ' <span class="badge badge-pending">Corrected after close</span>';
+          }
+
+          var fDiff = Number(count.discrepancyFull || 0);
+          var eDiff = Number(count.discrepancyEmpty || 0);
+          var fDiffHtml = fDiff !== 0
+            ? '<span style="color:var(--red-700);font-weight:600;">' + ui.ICONS.warning + " " + formatSigned(fDiff) + "</span>"
+            : "0";
+          var eDiffHtml = eDiff !== 0
+            ? '<span style="color:var(--red-700);font-weight:600;">' + ui.ICONS.warning + " " + formatSigned(eDiff) + "</span>"
+            : "0";
+
+          var sysFullCell = Number(count.systemFull);
+          var sysEmptyCell = Number(count.systemEmpty);
+          if (count.correctedAfterClose && count.recomputedSystemFull !== undefined) {
+            sysFullCell += '<div class="type-caption">Recomputed: ' + Number(count.recomputedSystemFull) + "</div>";
+            sysEmptyCell += '<div class="type-caption">Recomputed: ' + Number(count.recomputedSystemEmpty) + "</div>";
+            fDiffHtml += '<div class="type-caption">Recomputed: ' + formatSigned(count.recomputedDiscrepancyFull) + "</div>";
+            eDiffHtml += '<div class="type-caption">Recomputed: ' + formatSigned(count.recomputedDiscrepancyEmpty) + "</div>";
+          }
+
+          return (
+            "<tr>" +
+            "<td><strong>" + esc(label) + '</strong><div class="type-caption">' + esc(count.countCode) + " · " + esc(count.countedByName) + "</div></td>" +
+            '<td data-label="System full" class="num tabular-nums">' + sysFullCell + "</td>" +
+            '<td data-label="Physical full" class="num tabular-nums"><strong>' + Number(count.physicalFull) + "</strong></td>" +
+            '<td data-label="Full diff" class="num tabular-nums">' + fDiffHtml + "</td>" +
+            '<td data-label="System empty" class="num tabular-nums">' + sysEmptyCell + "</td>" +
+            '<td data-label="Physical empty" class="num tabular-nums"><strong>' + Number(count.physicalEmpty) + "</strong></td>" +
+            '<td data-label="Empty diff" class="num tabular-nums">' + eDiffHtml + "</td>" +
+            '<td data-label="Status">' + badge + "</td>" +
+            "</tr>"
+          );
+        }
+
+        function loadReport() {
+          var targetDate = dateInput.value || todayIst();
+          agentPerfLink.href = "agent-performance.html?date=" + encodeURIComponent(targetDate);
+
+          window.HPG_API.getDailyReport(targetDate).then(function (res) {
+            if (!res.ok) {
+              bodyWrap.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning + "<span>" + esc(res.error || "Could not load daily report.") + "</span></div></div>";
+              return;
+            }
+
+            var d = res.data;
+            var op = d.opening || d.stock.opening;
+            var cl = d.stock.closing;
+            var ops = d.operations;
+            var rec = d.reconciliation;
+            var pc = d.physicalCounts;
+
+            var reconAlert = rec.matchesLedger
+              ? '<div class="alert alert-info" style="margin-bottom: var(--space-5);"><div class="alert-body">' +
+                ui.ICONS.check +
+                "<span><strong>Reconciliation verified:</strong> Closing Full (" + Number(rec.dashboardClosingFull) + ") and Closing Empty (" + Number(rec.dashboardClosingEmpty) + ") match the derived stock ledger balance" + (d.isToday ? " exactly." : " for " + esc(d.date) + ".") + "</span>" +
+                (pc.correctedAfterClose ? ' <span class="badge badge-pending">Corrected after close</span>' : "") +
+                "</div></div>"
+              : '<div class="alert alert-error" role="alert" style="margin-bottom: var(--space-5);"><div class="alert-body">' +
+                ui.ICONS.warning +
+                "<span><strong>Reconciliation mismatch warning:</strong> " + esc(rec.warning || "Dashboard closing totals differ from the stock ledger.") +
+                " (Dashboard F/E: " + Number(rec.dashboardClosingFull) + "/" + Number(rec.dashboardClosingEmpty) + " vs Ledger F/E: " + Number(rec.ledgerFull) + "/" + Number(rec.ledgerEmpty) + ")</span></div></div>";
+
+            var tallyHtml =
+              '<section class="section">' +
+              '<div class="tally">' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(op.full) + '</div><div class="tally-label">Opening full</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-empty tabular-nums">' + Number(op.empty) + '</div><div class="tally-label">Opening empty</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(cl.full) + '</div><div class="tally-label">Closing full</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-empty tabular-nums">' + Number(cl.empty) + '</div><div class="tally-label">Closing empty</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(ops.netTaken) + '</div><div class="tally-label">Net taken</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(ops.delivered) + '</div><div class="tally-label">Delivered</div></div>' +
+              "</div>" +
+              "</section>";
+
+            var stockMovementTable =
+              '<section class="section">' +
+              '<div class="section-header"><h2>Opening &amp; closing stock ledger summary (' + esc(d.date) + ')</h2><p>Full and empty stocks are reconciled separately from confirmed ledger entries.</p></div>' +
+              '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
+              '<caption class="ledger-caption">Daily stock equation (Full &amp; Empty)</caption>' +
+              '<thead><tr><th scope="col">Line item</th><th scope="col" class="num">Full cylinders</th><th scope="col" class="num">Empty cylinders</th></tr></thead>' +
+              "<tbody>" +
+              '<tr><td><strong>Opening stock (start of day)</strong>' + (op.includesGoLiveOpeningOnDay ? '<div class="type-caption">Includes go-live opening stock entry on this date</div>' : "") + '</td><td data-label="Full" class="num tabular-nums">' + Number(op.full) + '</td><td data-label="Empty" class="num tabular-nums">' + Number(op.empty) + "</td></tr>" +
+              '<tr><td>+ Full received from filling plant</td><td data-label="Full" class="num tabular-nums">+' + Number(ops.fullReceivedFromPlant) + '</td><td data-label="Empty" class="num tabular-nums">—</td></tr>' +
+              '<tr><td>- Dispatched on trips (out with agents)</td><td data-label="Full" class="num tabular-nums">-' + Number(ops.fullDispatched) + '</td><td data-label="Empty" class="num tabular-nums">—</td></tr>' +
+              '<tr><td>+ Full returned undelivered</td><td data-label="Full" class="num tabular-nums">+' + Number(ops.fullReturnedUndelivered) + '</td><td data-label="Empty" class="num tabular-nums">—</td></tr>' +
+              '<tr><td>+ Empties returned by delivery agents</td><td data-label="Full" class="num tabular-nums">—</td><td data-label="Empty" class="num tabular-nums">+' + Number(ops.emptiesReturned) + "</td></tr>" +
+              '<tr><td>- Empties sent to filling plant for refilling</td><td data-label="Full" class="num tabular-nums">—</td><td data-label="Empty" class="num tabular-nums">-' + Number(ops.emptiesSentForRefilling) + "</td></tr>" +
+              '<tr><td>Other ledger changes (damaged / missing / adjustments)</td><td data-label="Full" class="num tabular-nums">' + formatSigned(ops.otherFullNet) + '</td><td data-label="Empty" class="num tabular-nums">' + formatSigned(ops.otherEmptyNet) + "</td></tr>" +
+              '<tr class="total"><td>Closing system balance (ledger)</td><td data-label="Full" class="num tabular-nums"><span class="figure">' + Number(cl.full) + '</span></td><td data-label="Empty" class="num tabular-nums"><span class="figure">' + Number(cl.empty) + "</span></td></tr>" +
+              "</tbody></table></div>" +
+              "</section>";
+
+            var countsTable =
+              '<section class="section">' +
+              '<div class="section-header"><h2>Physical count vs system balance</h2><p>Opening and closing physical floor counts from Phase 3 compared with system figures.</p></div>' +
+              '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
+              '<caption class="ledger-caption">Daily physical verification (' + esc(d.date) + ')</caption>' +
+              '<thead><tr><th scope="col">Checkpoint</th><th scope="col" class="num">System full</th><th scope="col" class="num">Counted full</th><th scope="col" class="num">Full diff</th><th scope="col" class="num">System empty</th><th scope="col" class="num">Counted empty</th><th scope="col" class="num">Empty diff</th><th scope="col">Status</th></tr></thead>' +
+              "<tbody>" +
+              renderCountRow("Opening count", pc.opening, op.full, op.empty) +
+              renderCountRow("Closing count", pc.closing, cl.full, cl.empty) +
+              "</tbody></table></div>" +
+              "</section>";
+
+            var opsTable =
+              '<section class="section">' +
+              '<div class="section-header"><h2>Operations summary</h2><p>Headline activity across attendance, plant deliveries, delivery trips, and exceptions.</p></div>' +
+              '<div class="alert alert-info" style="margin-bottom:var(--space-4);"><div class="alert-body">' +
+              ui.ICONS.info +
+              "<span><strong>Why Dispatched on trips can exceed Net taken:</strong> An agent can return undelivered full cylinders to the godown and take cylinders out again on a second trip the same day. <strong>Dispatched on trips</strong> (" + Number(ops.fullDispatched) + ") sums all outgoing trips, while <strong>Net taken</strong> (" + Number(ops.netTaken) + ") equals Dispatched minus Returned undelivered (" + Number(ops.fullReturnedUndelivered) + ").</span>" +
+              "</div></div>" +
+              '<div class="ledger-wrap"><table class="ledger">' +
+              '<caption class="ledger-caption">Daily operational totals (' + esc(d.date) + ')</caption>' +
+              '<thead><tr><th scope="col">Metric</th><th scope="col" class="num">Value</th><th scope="col">Notes</th></tr></thead>' +
+              "<tbody>" +
+              '<tr><td>Delivery agents who attended</td><td class="num tabular-nums"><strong>' + Number(ops.deliveryAgentsAttended) + '</strong></td><td>Approved attendance on ' + esc(d.date) + "</td></tr>" +
+              '<tr><td>Trips completed</td><td class="num tabular-nums"><strong>' + Number(ops.tripsCompleted) + '</strong></td><td>' + Number(ops.tripsCompletedWithException) + " with exception</td></tr>" +
+              '<tr><td>Full cylinders received from filling plant</td><td class="num tabular-nums"><strong>' + Number(ops.fullReceivedFromPlant) + '</strong></td><td>New receipts + refilled returns</td></tr>' +
+              '<tr><td><strong>Dispatched on trips</strong></td><td class="num tabular-nums"><strong>' + Number(ops.fullDispatched) + '</strong></td><td>Total outgoing cylinders across trips</td></tr>' +
+              '<tr><td>Returned undelivered</td><td class="num tabular-nums"><strong>' + Number(ops.fullReturnedUndelivered) + '</strong></td><td>Returned full to godown stock</td></tr>' +
+              '<tr><td><strong>Net taken</strong></td><td class="num tabular-nums"><strong>' + Number(ops.netTaken) + '</strong></td><td>Dispatched minus returned undelivered</td></tr>' +
+              '<tr><td>Delivered</td><td class="num tabular-nums"><strong>' + Number(ops.delivered) + '</strong></td><td>Net cylinders delivered to customers</td></tr>' +
+              '<tr><td>Empties returned</td><td class="num tabular-nums"><strong>' + Number(ops.emptiesReturned) + '</strong></td><td>Empty shells brought back by agents</td></tr>' +
+              '<tr><td>Empties sent for refilling</td><td class="num tabular-nums"><strong>' + Number(ops.emptiesSentForRefilling) + '</strong></td><td>Sent out from empty stock to plant</td></tr>' +
+              '<tr><td>Pending / open trips</td><td class="num tabular-nums"><strong>' + Number(ops.pendingTripsCount) + '</strong></td><td>Trips awaiting confirmation or return</td></tr>' +
+              '<tr><td>Unresolved physical discrepancies</td><td class="num tabular-nums"' + (ops.unresolvedDiscrepanciesCount > 0 ? ' style="color:var(--red-700);font-weight:600;"' : "") + "><strong>" + Number(ops.unresolvedDiscrepanciesCount) + '</strong></td><td><a href="stock-count.html">Review counts &amp; resolve</a></td></tr>' +
+              "</tbody></table></div>" +
+              "</section>";
+
+            var pendingRows = ops.pendingTrips.length === 0
+              ? '<p class="muted">No pending or open trips as of ' + esc(d.date) + ".</p>"
+              : '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
+                '<thead><tr><th scope="col">Trip</th><th scope="col">Agent</th><th scope="col" class="num">Full out</th><th scope="col">Status</th></tr></thead><tbody>' +
+                ops.pendingTrips.map(function (pt) {
+                  return '<tr><td><a href="trip-detail.html?id=' + encodeURIComponent(pt.tripCode) + '"><strong>' + esc(pt.tripCode) + "</strong></a></td><td>" + esc(pt.deliveryAgentName) + "</td><td class=\"num tabular-nums\">" + Number(pt.fullDispatched) + '</td><td><span class="badge badge-pending">' + esc(pt.status) + "</span></td></tr>";
+                }).join("") +
+                "</tbody></table></div>";
+
+            var discRows = ops.unresolvedDiscrepancies.length === 0
+              ? '<p class="muted">No unresolved physical stock count discrepancies.</p>'
+              : '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
+                '<thead><tr><th scope="col">Count</th><th scope="col">Type / Date</th><th scope="col" class="num">Diff (F / E / D)</th><th scope="col">Action</th></tr></thead><tbody>' +
+                ops.unresolvedDiscrepancies.map(function (ud) {
+                  return '<tr><td><strong>' + esc(ud.countCode) + "</strong></td><td>" + esc(ud.countType + " · " + ud.countDate) + '</td><td class="num tabular-nums" style="color:var(--red-700);font-weight:600;">' + formatSigned(ud.discrepancyFull) + " / " + formatSigned(ud.discrepancyEmpty) + " / " + formatSigned(ud.discrepancyDamaged) + '</td><td><a href="stock-count.html">Investigate</a></td></tr>';
+                }).join("") +
+                "</tbody></table></div>";
+
+            bodyWrap.innerHTML =
+              reconAlert +
+              tallyHtml +
+              stockMovementTable +
+              countsTable +
+              opsTable +
+              '<section class="section"><div class="section-header"><h2>Pending trips (' + Number(ops.pendingTripsCount) + ")</h2></div>" + pendingRows + "</section>" +
+              '<section class="section"><div class="section-header"><h2>Unresolved discrepancies (' + Number(ops.unresolvedDiscrepanciesCount) + ")</h2></div>" + discRows + "</section>";
+          });
+        }
+
+        document.getElementById("report-today-btn").addEventListener("click", function () {
+          dateInput.value = todayIst();
+          loadReport();
+        });
+        document.getElementById("report-refresh-btn").addEventListener("click", loadReport);
+        dateInput.addEventListener("change", loadReport);
+
+        loadReport();
+      });
+    })();
+  </script>
+</body>
+</html>

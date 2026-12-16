@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Agent performance — [Dealership name]</title>
+  <link rel="stylesheet" href="../assets/css/tokens.css">
+  <link rel="stylesheet" href="../assets/css/base.css">
+  <link rel="stylesheet" href="../assets/css/components.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div id="app-proto-strip"></div>
+  <div id="app-brand-rule"></div>
+  <div id="app-topbar"></div>
+
+  <div class="app-shell">
+    <div id="app-sidebar-backdrop" class="sidebar-backdrop"></div>
+    <aside id="app-sidebar" class="sidebar"></aside>
+
+    <main id="main-content" class="app-main">
+      <div id="app-page-content" class="app-main-inner"></div>
+    </main>
+  </div>
+
+  <div id="app-footer"></div>
+
+  <script src="../assets/js/seed-data.js"></script>
+  <script src="../assets/js/api.js"></script>
+  <script src="../assets/js/auth-sim.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script>
+    (function () {
+      function todayIst() {
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit"
+        }).format(new Date());
+      }
+
+      window.HPG_UI.initShell({
+        pageKey: "agent-performance",
+        pageTitle: "Agent performance"
+      }).then(function (shell) {
+        if (!shell.allowed) return;
+
+        var esc = window.HPG_UI.escapeHtml;
+        var ui = window.HPG_UI;
+        var root = document.getElementById("app-page-content");
+        var params = new URLSearchParams(window.location.search);
+        var selectedDate = params.get("date") || todayIst();
+
+        root.innerHTML =
+          '<div class="page-header">' +
+          "<div>" +
+          "<h1>Delivery agent performance</h1>" +
+          '<p class="page-subtitle">Calculated strictly from recorded attendance, confirmed trips, and stock ledger entries for the chosen Asia/Kolkata date.</p>' +
+          "</div>" +
+          '<div class="page-actions">' +
+          '<a id="link-daily-report" class="btn btn-secondary" href="daily-report.html?date=' + encodeURIComponent(selectedDate) + '">Daily report</a>' +
+          '<a class="btn btn-secondary" href="trips.html">All trips</a>' +
+          "</div>" +
+          "</div>" +
+          '<section class="section">' +
+          '<div class="filter-bar">' +
+          '<div class="field" style="max-width:220px;">' +
+          '<label class="field-label" for="perf-date">Date (IST)</label>' +
+          '<input id="perf-date" class="field-control" type="date" value="' + esc(selectedDate) + '">' +
+          "</div>" +
+          '<div style="display:flex;align-items:flex-end;gap:var(--space-2);">' +
+          '<button type="button" id="perf-today-btn" class="btn btn-secondary">Today</button>' +
+          '<button type="button" id="perf-refresh-btn" class="btn btn-primary">Refresh</button>' +
+          "</div>" +
+          "</div>" +
+          '<div id="perf-body"></div>' +
+          "</section>";
+
+        var dateInput = document.getElementById("perf-date");
+        var bodyWrap = document.getElementById("perf-body");
+        var dailyLink = document.getElementById("link-daily-report");
+
+        function loadPerf() {
+          var targetDate = dateInput.value || todayIst();
+          dailyLink.href = "daily-report.html?date=" + encodeURIComponent(targetDate);
+
+          window.HPG_API.getAgentPerformance(targetDate).then(function (res) {
+            if (!res.ok) {
+              bodyWrap.innerHTML =
+                '<div class="alert alert-error"><div class="alert-body">' +
+                ui.ICONS.warning + "<span>" + esc(res.error || "Could not load agent performance.") + "</span></div></div>";
+              return;
+            }
+
+            var d = res.data;
+            var agents = d.agents || [];
+            var tot = d.totals || {};
+
+            var tallyHtml =
+              '<section class="section">' +
+              '<div class="tally">' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(tot.attendedCount || 0) + '</div><div class="tally-label">Attended</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(tot.tripsCompleted || 0) + '</div><div class="tally-label">Trips completed</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(tot.dispatched || 0) + '</div><div class="tally-label">Dispatched on trips</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(tot.returnedUndelivered || 0) + '</div><div class="tally-label">Returned undelivered</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(tot.netTaken || 0) + '</div><div class="tally-label">Net taken</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(tot.delivered || 0) + '</div><div class="tally-label">Delivered</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-empty tabular-nums">' + Number(tot.emptiesReturned || 0) + '</div><div class="tally-label">Empties returned</div></div>' +
+              "</div>" +
+              "</section>";
+
+            if (agents.length === 0) {
+              bodyWrap.innerHTML =
+                tallyHtml +
+                '<div class="empty-state"><p>No active delivery agents found for ' + esc(d.date) + ".</p></div>";
+              return;
+            }
+
+            var rowsHtml = agents
+              .map(function (a) {
+                var attBadge =
+                  a.attendanceStatus === "Present" || a.attendanceStatus === "Checked in"
+                    ? '<span class="badge badge-confirmed">' + esc(a.attendanceStatus) + "</span>"
+                    : a.attendanceStatus === "Manual pending"
+                      ? '<span class="badge badge-pending">Manual pending</span>'
+                      : '<span class="badge badge-pending">Absent</span>';
+
+                return (
+                  "<tr>" +
+                  "<td><strong>" + esc(a.employeeName) + '</strong><div class="type-caption">' + esc(a.employeeCode) + "</div></td>" +
+                  '<td data-label="Attendance">' + attBadge + "</td>" +
+                  '<td data-label="Trips completed" class="num tabular-nums"><strong>' + Number(a.tripsCompleted) + "</strong>" + (a.openTripsCount > 0 ? '<div class="type-caption">' + Number(a.openTripsCount) + " open</div>" : "") + "</td>" +
+                  '<td data-label="Dispatched on trips" class="num tabular-nums">' + Number(a.dispatched) + "</td>" +
+                  '<td data-label="Returned undelivered" class="num tabular-nums">' + Number(a.returnedUndelivered) + "</td>" +
+                  '<td data-label="Net taken" class="num tabular-nums"><strong>' + Number(a.netTaken) + "</strong></td>" +
+                  '<td data-label="Delivered" class="num tabular-nums"><strong>' + Number(a.delivered) + "</strong></td>" +
+                  '<td data-label="Empties returned" class="num tabular-nums">' + Number(a.emptiesReturned) + "</td>" +
+                  '<td data-label="Total trip duration" class="num tabular-nums">' + esc(ui.formatDuration(a.totalTripDurationMinutes)) + "</td>" +
+                  "</tr>"
+                );
+              })
+              .join("");
+
+            bodyWrap.innerHTML =
+              tallyHtml +
+              '<div class="alert alert-info" style="margin-bottom:var(--space-4);"><div class="alert-body">' +
+              ui.ICONS.info +
+              "<span><strong>Note:</strong> <em>Dispatched on trips</em> counts full cylinders loaded onto every trip (even when the same undelivered cylinders go back out on a later trip). <em>Net taken</em> equals Dispatched minus Returned undelivered.</span>" +
+              "</div></div>" +
+              '<div class="ledger-wrap"><table class="ledger ledger-responsive">' +
+              '<caption class="ledger-caption">Per-agent performance for ' + esc(d.date) + "</caption>" +
+              "<thead><tr>" +
+              '<th scope="col">Delivery agent</th>' +
+              '<th scope="col">Attendance</th>' +
+              '<th scope="col" class="num">Trips completed</th>' +
+              '<th scope="col" class="num">Dispatched on trips</th>' +
+              '<th scope="col" class="num">Returned undelivered</th>' +
+              '<th scope="col" class="num">Net taken</th>' +
+              '<th scope="col" class="num">Delivered</th>' +
+              '<th scope="col" class="num">Empties returned</th>' +
+              '<th scope="col" class="num">Total trip duration</th>' +
+              "</tr></thead>" +
+              "<tbody>" +
+              rowsHtml +
+              '<tr class="total">' +
+              "<td>Total</td>" +
+              "<td>" + Number(tot.attendedCount || 0) + " attended</td>" +
+              '<td data-label="Trips completed" class="num tabular-nums"><span class="figure">' + Number(tot.tripsCompleted || 0) + "</span></td>" +
+              '<td data-label="Dispatched on trips" class="num tabular-nums">' + Number(tot.dispatched || 0) + "</td>" +
+              '<td data-label="Returned undelivered" class="num tabular-nums">' + Number(tot.returnedUndelivered || 0) + "</td>" +
+              '<td data-label="Net taken" class="num tabular-nums"><span class="figure">' + Number(tot.netTaken || 0) + "</span></td>" +
+              '<td data-label="Delivered" class="num tabular-nums"><span class="figure">' + Number(tot.delivered || 0) + "</span></td>" +
+              '<td data-label="Empties returned" class="num tabular-nums">' + Number(tot.emptiesReturned || 0) + "</td>" +
+              '<td data-label="Total trip duration" class="num tabular-nums">' + esc(ui.formatDuration(tot.totalTripDurationMinutes || 0)) + "</td>" +
+              "</tr>" +
+              "</tbody></table></div>";
+          });
+        }
+
+        document.getElementById("perf-today-btn").addEventListener("click", function () {
+          dateInput.value = todayIst();
+          loadPerf();
+        });
+        document.getElementById("perf-refresh-btn").addEventListener("click", loadPerf);
+        dateInput.addEventListener("change", loadPerf);
+
+        loadPerf();
+      });
+    })();
+  </script>
+</body>
+</html>

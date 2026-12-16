@@ -484,5 +484,49 @@ window.HPG_SEED = {
   ],
 
   correctionRequests: [],
-  tripRevisions: []
+  tripRevisions: [],
+
+  pendingOrders: [
+    {
+      id: 1,
+      orderCode: "ORD-0001",
+      targetDate: "2026-12-13",
+      fullQuantity: 80,
+      status: "pending",
+      notes: "Sample next-day route requirement",
+      createdByName: "Rajesh Kumar",
+      createdAt: "2026-12-12T12:45:00Z"
+    }
+  ],
+
+  incomingStock: [
+    {
+      id: 1,
+      incomingCode: "INC-0001",
+      expectedDate: "2026-12-13",
+      fullQuantity: 25,
+      status: "confirmed",
+      movementType: "plant_full_receipt",
+      notes: "Confirmed morning plant dispatch",
+      createdByName: "Rajesh Kumar",
+      createdAt: "2026-12-12T12:50:00Z",
+      confirmedByName: "Rajesh Kumar",
+      confirmedAt: "2026-12-12T12:50:00Z"
+    },
+    {
+      id: 2,
+      incomingCode: "INC-0002",
+      expectedDate: "2026-12-13",
+      fullQuantity: 20,
+      status: "expected",
+      movementType: "plant_full_receipt",
+      notes: "Expected afternoon load (unconfirmed)",
+      createdByName: "Rajesh Kumar",
+      createdAt: "2026-12-12T12:55:00Z"
+    }
+  ],
+
+  planningSettings: {
+    safetyBufferFull: 0
+  }
 };

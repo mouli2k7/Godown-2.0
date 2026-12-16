@@ -52,6 +52,11 @@ const ROLE_MODULES = {
     {
       title: "Daily report and stock planning",
       phase: "Phase 6",
+      href: "daily-report.html",
+      actionLabel: "Open daily report",
+      secondaryHref: "planning.html",
+      secondaryLabel: "Stock planning",
+      status: "Ready",
       desc: "Review opening/closing stock, per-agent statistics, pending orders, and next-day shortfall readiness."
     }
   ],

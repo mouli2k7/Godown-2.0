@@ -14,6 +14,8 @@ const { createScannerRouter } = require("./routes/scanner");
 const { createStockRouter } = require("./routes/stock");
 const { createTripsRouter } = require("./routes/trips");
 const { createCorrectionsRouter } = require("./routes/corrections");
+const { createReportsRouter } = require("./routes/reports");
+const { createPlanningRouter } = require("./routes/planning");
 const { createScannerAdapter } = require("./services/scannerAdapter");
 
 function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
@@ -48,6 +50,8 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   app.use("/api/stock", createStockRouter({ pool }));
   app.use("/api/trips", createTripsRouter({ pool, scannerAdapter }));
   app.use("/api/corrections", createCorrectionsRouter({ pool }));
+  app.use("/api/reports", createReportsRouter({ pool }));
+  app.use("/api/planning", createPlanningRouter({ pool }));
   app.use("/api/audit-log", createAuditRouter({ pool }));
   app.use("/api/dashboard", createDashboardRouter({ pool }));
 
@@ -155,6 +159,18 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   app.get("/pages/audit-log.html", requireRole("admin"), (req, res) => {
     res.sendFile(path.join(projectRoot, "pages", "audit-log.html"));
+  });
+
+  app.get("/pages/daily-report.html", requireRole("admin"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "daily-report.html"));
+  });
+
+  app.get("/pages/agent-performance.html", requireRole("admin"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "agent-performance.html"));
+  });
+
+  app.get("/pages/planning.html", requireRole("admin"), (req, res) => {
+    res.sendFile(path.join(projectRoot, "pages", "planning.html"));
   });
 
   // Global error handler

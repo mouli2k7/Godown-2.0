@@ -3,6 +3,7 @@ const { getConfig } = require("../src/config");
 const { createPool } = require("../src/db");
 const { seedAdmin } = require("./seed");
 const { recordLedgerMovement, recordPhysicalCount } = require("../src/services/stockService");
+const { createPendingOrder, createIncomingStock } = require("../src/services/planningService");
 const { getIstDateString } = require("../src/utils/dateIst");
 
 const DEMO_USERS = [
@@ -173,9 +174,29 @@ async function seedDemo(pool) {
     throw new Error(`Demo count failed: ${countRes.error}`);
   }
 
+  const tomorrow = getIstDateString(new Date(Date.now() + 24 * 60 * 60 * 1000));
+  const existingOrd = await pool.query("SELECT COUNT(*)::int AS cnt FROM pending_orders");
+  if (Number(existingOrd.rows[0]?.cnt || 0) === 0) {
+    await createPendingOrder(
+      pool,
+      { targetDate: tomorrow, fullQuantity: 180, notes: "Demo next-day booking demand", idempotencyKey: "demo-ord-1" },
+      adminRow
+    );
+    await createIncomingStock(
+      pool,
+      { expectedDate: tomorrow, fullQuantity: 25, status: "confirmed", notes: "Demo confirmed plant dispatch", idempotencyKey: "demo-inc-1" },
+      adminRow
+    );
+    await createIncomingStock(
+      pool,
+      { expectedDate: tomorrow, fullQuantity: 20, status: "expected", notes: "Demo expected afternoon load (not counted)", idempotencyKey: "demo-inc-2" },
+      adminRow
+    );
+  }
+
   return {
     seededStock: true,
-    message: "Demo staff and sample stock ledger entries created (165 full, 34 empty, 1 damaged)."
+    message: "Demo staff, sample stock ledger entries (165 full, 34 empty, 1 damaged), and planning entries created."
   };
 }
 

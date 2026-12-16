@@ -15,6 +15,9 @@
     trips: "hpg_trips",
     corrections: "hpg_corrections",
     tripRevisions: "hpg_trip_revisions",
+    pendingOrders: "hpg_pending_orders",
+    incomingStock: "hpg_incoming_stock",
+    planningSettings: "hpg_planning_settings",
     session: "hpg_session",
     roleOverride: "hpg_role_override"
   };
@@ -64,7 +67,7 @@
   }
 
   function ensureSeeded() {
-    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [], dealership: {} };
+    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [], pendingOrders: [], incomingStock: [], planningSettings: { safetyBufferFull: 0 }, dealership: {} };
     if (readStorage(KEYS.employees) === undefined) writeStorage(KEYS.employees, seed.employees || []);
     if (readStorage(KEYS.auditLog) === undefined) writeStorage(KEYS.auditLog, seed.auditLog || []);
     if (readStorage(KEYS.fingers) === undefined) writeStorage(KEYS.fingers, seed.fingers || {});
@@ -74,6 +77,9 @@
     if (readStorage(KEYS.trips) === undefined) writeStorage(KEYS.trips, seed.trips || []);
     if (readStorage(KEYS.corrections) === undefined) writeStorage(KEYS.corrections, seed.correctionRequests || []);
     if (readStorage(KEYS.tripRevisions) === undefined) writeStorage(KEYS.tripRevisions, seed.tripRevisions || []);
+    if (readStorage(KEYS.pendingOrders) === undefined) writeStorage(KEYS.pendingOrders, seed.pendingOrders || []);
+    if (readStorage(KEYS.incomingStock) === undefined) writeStorage(KEYS.incomingStock, seed.incomingStock || []);
+    if (readStorage(KEYS.planningSettings) === undefined) writeStorage(KEYS.planningSettings, seed.planningSettings || { safetyBufferFull: 0 });
   }
 
   function computeProtoStockBalances(entries) {
@@ -1087,6 +1093,20 @@
         return Promise.resolve({ ok: false, error: "Insufficient balance in " + fromCat + " (available: " + balances[fromCat] + ")." });
       }
       var nextId = entries.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var incList = readStorage(KEYS.incomingStock) || [];
+      var matchedInc = null;
+      if (payload.incomingStockId) {
+        if (["plant_full_receipt", "plant_refill_return"].indexOf(payload.movementType) === -1) {
+          return Promise.resolve({ ok: false, status: 400, error: "Only plant receipts can be linked to incoming entries." });
+        }
+        matchedInc = incList.filter(function (item) {
+          return String(item.id) === String(payload.incomingStockId) || String(item.incomingCode).toLowerCase() === String(payload.incomingStockId).toLowerCase();
+        })[0];
+        if (!matchedInc) return Promise.resolve({ ok: false, status: 404, error: "Incoming entry not found." });
+        if (matchedInc.status === "received" || matchedInc.status === "cancelled") {
+          return Promise.resolve({ ok: false, status: 409, error: "Incoming entry is already " + matchedInc.status + " and cannot be linked again." });
+        }
+      }
       var emps = readStorage(KEYS.employees) || [];
       var emp = null;
       if (payload.relatedEmployeeId) {
@@ -1129,7 +1149,24 @@
         });
         writeStorage(KEYS.physicalCounts, counts);
       }
-      return Promise.resolve({ ok: true, data: { entry: entry, balances: computeProtoStockBalances(entries), duplicate: false } });
+      if (matchedInc) {
+        matchedInc.status = "received";
+        matchedInc.receivedLedgerEntryId = entry.id;
+        matchedInc.receivedTransactionId = entry.transactionId;
+        matchedInc.receivedQuantity = qty;
+        matchedInc.quantityVariance = qty - Number(matchedInc.fullQuantity);
+        matchedInc.receivedAt = nowIso;
+        writeStorage(KEYS.incomingStock, incList);
+      }
+      return Promise.resolve({
+        ok: true,
+        data: {
+          entry: entry,
+          balances: computeProtoStockBalances(entries),
+          linkedIncoming: matchedInc ? { id: matchedInc.id, incomingCode: matchedInc.incomingCode, expectedQuantity: Number(matchedInc.fullQuantity), receivedQuantity: qty, variance: qty - Number(matchedInc.fullQuantity), status: "received" } : null,
+          duplicate: false
+        }
+      });
     },
 
     getPhysicalCounts: function (dateStr) {
@@ -1616,9 +1653,379 @@
       return Promise.resolve({ ok: true, data: { request: target } });
     },
 
+    getDailyReport: function (dateStr) {
+      if (isServerMode()) {
+        var qs = dateStr ? "?date=" + encodeURIComponent(dateStr) : "";
+        return apiFetch("/api/reports/daily" + qs, { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load daily report." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var today = getIstDateString();
+      var targetDate = dateStr || today;
+      var entries = (readStorage(KEYS.stockLedger) || []).filter(function (e) { return e.confirmationStatus === "confirmed"; });
+      var trips = readStorage(KEYS.trips) || [];
+      var counts = readStorage(KEYS.physicalCounts) || [];
+      var attendance = readStorage(KEYS.attendance) || [];
+      var emps = readStorage(KEYS.employees) || [];
+      var deliveryMap = {};
+      emps.forEach(function (u) { if (u.role === "delivery") deliveryMap[u.id] = u; });
+
+      var opening = { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0 };
+      var ledgerAsOf = { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0 };
+      var fullReceived = 0; var fullDispatched = 0; var fullReturnedUndeliv = 0; var emptiesRet = 0; var emptiesSent = 0;
+      var dayFullDelta = 0; var dayEmptyDelta = 0;
+
+      entries.forEach(function (e) {
+        var eff = e.occurredDateIst || getIstDateString(e.occurredAt);
+        var q = Number(e.quantity || 0);
+        if (eff <= targetDate) {
+          if (e.fromCategory && Object.prototype.hasOwnProperty.call(ledgerAsOf, e.fromCategory)) ledgerAsOf[e.fromCategory] -= q;
+          if (e.toCategory && Object.prototype.hasOwnProperty.call(ledgerAsOf, e.toCategory)) ledgerAsOf[e.toCategory] += q;
+        }
+        if (eff < targetDate || (eff === targetDate && e.movementType === "opening_stock")) {
+          if (e.fromCategory && Object.prototype.hasOwnProperty.call(opening, e.fromCategory)) opening[e.fromCategory] -= q;
+          if (e.toCategory && Object.prototype.hasOwnProperty.call(opening, e.toCategory)) opening[e.toCategory] += q;
+        } else if (eff === targetDate) {
+          var df = (e.toCategory === "full" ? q : 0) - (e.fromCategory === "full" ? q : 0);
+          var de = (e.toCategory === "empty" ? q : 0) - (e.fromCategory === "empty" ? q : 0);
+          dayFullDelta += df;
+          dayEmptyDelta += de;
+          if (e.movementType === "plant_full_receipt" || e.movementType === "plant_refill_return") fullReceived += df;
+          else if (e.movementType === "dispatch_out") fullDispatched += q;
+          else if (e.movementType === "return_full_undelivered") fullReturnedUndeliv += q;
+          else if (e.movementType === "return_empty") emptiesRet += q;
+          else if (e.movementType === "plant_empty_out" && e.fromCategory === "empty") emptiesSent += q;
+        }
+      });
+
+      var otherFullNet = dayFullDelta - (fullReceived - fullDispatched + fullReturnedUndeliv);
+      var otherEmptyNet = dayEmptyDelta - (emptiesRet - emptiesSent);
+      var closing = {
+        full: opening.full + fullReceived - fullDispatched + fullReturnedUndeliv + otherFullNet,
+        empty: opening.empty + emptiesRet - emptiesSent + otherEmptyNet,
+        damaged: ledgerAsOf.damaged,
+        missing_disputed: ledgerAsOf.missing_disputed,
+        at_filling_plant: ledgerAsOf.at_filling_plant,
+        with_agents: ledgerAsOf.with_agents
+      };
+
+      var attendedIds = {};
+      attendance.forEach(function (a) {
+        if (a.attendanceDate === targetDate && deliveryMap[a.employeeCode] && a.approvalStatus === "approved") attendedIds[a.employeeCode] = true;
+      });
+      var tripsCompleted = trips.filter(function (t) {
+        return (t.status === "returned" || t.status === "returned_with_exception") && t.returnAt && getIstDateString(t.returnAt) === targetDate;
+      }).length;
+      var pendingTrips = trips.filter(function (t) { return t.status === "pending" || t.status === "open"; });
+      var dayCounts = counts.filter(function (c) { return c.countDate === targetDate; });
+      var unresolved = counts.filter(function (c) { return c.status === "discrepancy_flagged"; });
+
+      return Promise.resolve({
+        ok: true,
+        data: {
+          date: targetDate,
+          timezone: "Asia/Kolkata",
+          isToday: targetDate === today,
+          stock: { opening: opening, closing: closing, ledgerAsOfDate: ledgerAsOf, liveLedgerBalances: computeProtoStockBalances(entries) },
+          physicalCounts: {
+            opening: dayCounts.filter(function (c) { return c.countType === "opening"; })[0] || null,
+            closing: dayCounts.filter(function (c) { return c.countType === "closing"; })[0] || null,
+            correctedAfterClose: dayCounts.some(function (c) { return Boolean(c.correctedAfterClose); })
+          },
+          operations: {
+            deliveryAgentsAttended: Object.keys(attendedIds).length,
+            tripsCompleted: tripsCompleted,
+            pendingTripsCount: pendingTrips.length,
+            pendingTrips: pendingTrips,
+            fullReceivedFromPlant: fullReceived,
+            fullDispatched: fullDispatched,
+            fullReturnedUndelivered: fullReturnedUndeliv,
+            netTaken: fullDispatched - fullReturnedUndeliv,
+            delivered: fullDispatched - fullReturnedUndeliv,
+            emptiesReturned: emptiesRet,
+            emptiesSentForRefilling: emptiesSent,
+            otherFullNet: otherFullNet,
+            otherEmptyNet: otherEmptyNet,
+            unresolvedDiscrepanciesCount: unresolved.length,
+            unresolvedDiscrepancies: unresolved
+          },
+          reconciliation: {
+            matchesLedger: closing.full === ledgerAsOf.full && closing.empty === ledgerAsOf.empty,
+            dashboardClosingFull: closing.full,
+            dashboardClosingEmpty: closing.empty,
+            ledgerFull: ledgerAsOf.full,
+            ledgerEmpty: ledgerAsOf.empty,
+            warning: null
+          }
+        }
+      });
+    },
+
+    getAgentPerformance: function (dateStr) {
+      if (isServerMode()) {
+        var qs = dateStr ? "?date=" + encodeURIComponent(dateStr) : "";
+        return apiFetch("/api/reports/agent-performance" + qs, { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load agent performance." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var targetDate = dateStr || getIstDateString();
+      var emps = (readStorage(KEYS.employees) || []).filter(function (e) { return e.role === "delivery" && e.active; });
+      var attendance = readStorage(KEYS.attendance) || [];
+      var trips = readStorage(KEYS.trips) || [];
+      var entries = (readStorage(KEYS.stockLedger) || []).filter(function (e) { return e.confirmationStatus === "confirmed"; });
+
+      var rows = emps.map(function (u) {
+        var att = attendance.filter(function (a) { return a.attendanceDate === targetDate && a.employeeCode === u.id; })[0];
+        var attLabel = !att ? "Absent" : att.approvalStatus === "pending" ? "Manual pending" : att.status === "present" ? "Present" : "Checked in";
+        var comp = trips.filter(function (t) { return t.deliveryAgentCode === u.id && (t.status === "returned" || t.status === "returned_with_exception") && t.returnAt && getIstDateString(t.returnAt) === targetDate; });
+        var dur = comp.reduce(function (s, t) { return s + Number(t.tripDurationMinutes || 0); }, 0);
+        var disp = 0; var retFull = 0; var empRet = 0;
+        entries.forEach(function (e) {
+          if ((e.occurredDateIst || getIstDateString(e.occurredAt)) !== targetDate || e.relatedEmployeeCode !== u.id) return;
+          if (e.movementType === "dispatch_out") disp += Number(e.quantity || 0);
+          else if (e.movementType === "return_full_undelivered") retFull += Number(e.quantity || 0);
+          else if (e.movementType === "return_empty") empRet += Number(e.quantity || 0);
+        });
+        return {
+          employeeCode: u.id,
+          employeeName: u.name,
+          attendanceStatus: attLabel,
+          tripsCompleted: comp.length,
+          dispatched: disp,
+          returnedUndelivered: retFull,
+          netTaken: disp - retFull,
+          delivered: disp - retFull,
+          emptiesReturned: empRet,
+          totalTripDurationMinutes: dur
+        };
+      });
+      var totals = rows.reduce(function (acc, r) {
+        if (r.attendanceStatus === "Present" || r.attendanceStatus === "Checked in") acc.attendedCount += 1;
+        acc.tripsCompleted += r.tripsCompleted;
+        acc.dispatched += r.dispatched;
+        acc.returnedUndelivered += r.returnedUndelivered;
+        acc.netTaken += r.netTaken;
+        acc.delivered += r.delivered;
+        acc.emptiesReturned += r.emptiesReturned;
+        acc.totalTripDurationMinutes += r.totalTripDurationMinutes;
+        return acc;
+      }, { attendedCount: 0, tripsCompleted: 0, dispatched: 0, returnedUndelivered: 0, netTaken: 0, delivered: 0, emptiesReturned: 0, totalTripDurationMinutes: 0 });
+      return Promise.resolve({ ok: true, data: { date: targetDate, timezone: "Asia/Kolkata", agents: rows, totals: totals } });
+    },
+
+    getOpenIncomingForReceipt: function (movementType) {
+      if (isServerMode()) {
+        var qs = movementType ? "?movementType=" + encodeURIComponent(movementType) : "";
+        return apiFetch("/api/planning/open-incoming" + qs, { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load open incoming entries." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = clone(readStorage(KEYS.incomingStock) || [])
+        .filter(function (i) {
+          return (i.status === "expected" || i.status === "confirmed") && (!movementType || (i.movementType || "plant_full_receipt") === movementType);
+        })
+        .map(function (i) {
+          return {
+            id: i.id,
+            incomingCode: i.incomingCode,
+            expectedDate: i.expectedDate,
+            fullQuantity: Number(i.fullQuantity),
+            movementType: i.movementType || "plant_full_receipt"
+          };
+        });
+      return Promise.resolve({ ok: true, data: { entries: list } });
+    },
+
+    getPlanningOverview: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/planning", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load stock planning." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var entries = readStorage(KEYS.stockLedger) || [];
+      var balances = computeProtoStockBalances(entries);
+      var orders = clone(readStorage(KEYS.pendingOrders) || []);
+      var incoming = clone(readStorage(KEYS.incomingStock) || []).map(function (i) {
+        var recv = i.receivedQuantity !== undefined && i.receivedQuantity !== null ? Number(i.receivedQuantity) : (i.status === "received" ? Number(i.fullQuantity) : null);
+        return Object.assign({}, i, { receivedQuantity: recv, quantityVariance: recv !== null ? recv - Number(i.fullQuantity) : null });
+      });
+      var settings = readStorage(KEYS.planningSettings) || { safetyBufferFull: 0 };
+      var demand = orders.filter(function (o) { return o.status === "pending"; }).reduce(function (s, o) { return s + Number(o.fullQuantity || 0); }, 0);
+      var confInc = incoming.filter(function (i) { return i.status === "confirmed"; }).reduce(function (s, i) { return s + Number(i.fullQuantity || 0); }, 0);
+      var expInc = incoming.filter(function (i) { return i.status === "expected"; }).reduce(function (s, i) { return s + Number(i.fullQuantity || 0); }, 0);
+      var buffer = Number(settings.safetyBufferFull || 0);
+      var projected = balances.full + confInc - demand;
+      var netAfterBuf = projected - buffer;
+      var today = getIstDateString();
+      var linkedIds = {};
+      incoming.forEach(function (i) { if (i.receivedLedgerEntryId) linkedIds[String(i.receivedLedgerEntryId)] = true; });
+      var warnings = [];
+      ["plant_full_receipt", "plant_refill_return"].forEach(function (mt) {
+        var openOfType = incoming.filter(function (i) { return (i.status === "expected" || i.status === "confirmed") && (i.movementType || "plant_full_receipt") === mt; });
+        if (openOfType.length === 0) return;
+        var unlinked = entries.filter(function (e) {
+          return e.confirmationStatus === "confirmed" && e.movementType === mt && e.toCategory === "full" && (e.occurredDateIst || getIstDateString(e.occurredAt)) === today && !linkedIds[String(e.id)];
+        });
+        if (unlinked.length > 0) {
+          warnings.push({
+            movementType: mt,
+            unlinkedCount: unlinked.length,
+            unlinkedEntries: unlinked,
+            openIncomingCount: openOfType.length,
+            message: "Today's ledger has " + unlinked.length + " unlinked plant receipt(s) while " + openOfType.length + " open incoming entry/entries exist."
+          });
+        }
+      });
+      return Promise.resolve({
+        ok: true,
+        data: {
+          defaultTargetDate: getIstDateString(new Date(Date.now() + 86400000)),
+          summary: {
+            availableFull: balances.full,
+            atFillingPlant: balances.at_filling_plant,
+            emptyAtGodown: balances.empty,
+            pendingOrdersCount: orders.filter(function (o) { return o.status === "pending"; }).length,
+            pendingDemand: demand,
+            confirmedIncoming: confInc,
+            expectedIncoming: expInc,
+            safetyBuffer: buffer,
+            guaranteedSupply: balances.full + confInc,
+            projectedBalance: projected,
+            netAfterBuffer: netAfterBuf,
+            isReady: netAfterBuf >= 0,
+            additionalNeeded: netAfterBuf < 0 ? Math.abs(netAfterBuf) : 0
+          },
+          orders: orders,
+          incoming: incoming,
+          unlinkedReceiptWarnings: warnings,
+          settings: settings
+        }
+      });
+    },
+
+    createPendingOrder: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/orders", { method: "POST", body: JSON.stringify(payload) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not create order." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var orders = readStorage(KEYS.pendingOrders) || [];
+      var nextId = orders.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var row = { id: nextId, orderCode: "ORD-" + String(nextId).padStart(4, "0"), targetDate: payload.targetDate || getIstDateString(new Date(Date.now() + 86400000)), fullQuantity: Number(payload.fullQuantity), status: payload.status || "pending", notes: payload.notes || "", createdByName: actor ? actor.name : "Admin", createdAt: new Date().toISOString() };
+      orders.unshift(row);
+      writeStorage(KEYS.pendingOrders, orders);
+      return Promise.resolve({ ok: true, data: { order: row } });
+    },
+
+    updatePendingOrderStatus: function (id, status) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/orders/" + encodeURIComponent(id) + "/status", { method: "POST", body: JSON.stringify({ status: status }) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not update order status." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var orders = readStorage(KEYS.pendingOrders) || [];
+      for (var i = 0; i < orders.length; i++) {
+        if (String(orders[i].id) === String(id)) { orders[i].status = status; writeStorage(KEYS.pendingOrders, orders); return Promise.resolve({ ok: true, data: { order: orders[i] } }); }
+      }
+      return Promise.resolve({ ok: false, error: "Order not found." });
+    },
+
+    createIncomingStock: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/incoming", { method: "POST", body: JSON.stringify(payload) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not record incoming stock." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.incomingStock) || [];
+      var nextId = list.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var row = { id: nextId, incomingCode: "INC-" + String(nextId).padStart(4, "0"), expectedDate: payload.expectedDate || getIstDateString(new Date(Date.now() + 86400000)), fullQuantity: Number(payload.fullQuantity), status: payload.status || "expected", movementType: payload.movementType || "plant_full_receipt", notes: payload.notes || "", createdByName: actor ? actor.name : "Admin", createdAt: new Date().toISOString() };
+      list.unshift(row);
+      writeStorage(KEYS.incomingStock, list);
+      return Promise.resolve({ ok: true, data: { incoming: row } });
+    },
+
+    confirmIncomingStock: function (id) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/incoming/" + encodeURIComponent(id) + "/confirm", { method: "POST", body: JSON.stringify({}) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not confirm incoming stock." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.incomingStock) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].id) === String(id)) { list[i].status = "confirmed"; writeStorage(KEYS.incomingStock, list); return Promise.resolve({ ok: true, data: { incoming: list[i] } }); }
+      }
+      return Promise.resolve({ ok: false, error: "Entry not found." });
+    },
+
+    cancelIncomingStock: function (id) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/incoming/" + encodeURIComponent(id) + "/cancel", { method: "POST", body: JSON.stringify({}) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not cancel incoming stock." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.incomingStock) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].id) === String(id)) { list[i].status = "cancelled"; writeStorage(KEYS.incomingStock, list); return Promise.resolve({ ok: true, data: { incoming: list[i] } }); }
+      }
+      return Promise.resolve({ ok: false, error: "Entry not found." });
+    },
+
+    receiveIncomingStock: function (id, payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/incoming/" + encodeURIComponent(id) + "/receive", { method: "POST", body: JSON.stringify(payload || {}) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not receive incoming stock." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.incomingStock) || [];
+      var target = list.filter(function (r) { return String(r.id) === String(id); })[0];
+      if (!target || target.status === "received") return Promise.resolve({ ok: false, error: "Already received or not found." });
+      var self = this;
+      var movType = (payload && payload.movementType) || target.movementType || "plant_full_receipt";
+      return self.createStockMovement({ movementType: movType, fromCategory: movType === "plant_refill_return" ? "at_filling_plant" : null, toCategory: "full", quantity: target.fullQuantity, notes: target.incomingCode + " arrived at godown" }, actor).then(function (movRes) {
+        if (!movRes.ok) return movRes;
+        target.status = "received";
+        target.receivedTransactionId = movRes.data.entry.transactionId;
+        writeStorage(KEYS.incomingStock, list);
+        return { ok: true, data: { incoming: target, ledgerEntry: movRes.data.entry, balances: movRes.data.balances } };
+      });
+    },
+
+    updatePlanningSettings: function (payload) {
+      if (isServerMode()) {
+        return apiFetch("/api/planning/settings", { method: "POST", body: JSON.stringify(payload) }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not update safety buffer." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var s = { safetyBufferFull: Number(payload.safetyBufferFull || 0) };
+      writeStorage(KEYS.planningSettings, s);
+      return Promise.resolve({ ok: true, data: { settings: s } });
+    },
+
     resetSampleData: function () {
       if (isServerMode()) return Promise.resolve(false);
-      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [] };
+      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [], pendingOrders: [], incomingStock: [], planningSettings: { safetyBufferFull: 0 } };
       writeStorage(KEYS.employees, seed.employees || []);
       writeStorage(KEYS.auditLog, seed.auditLog || []);
       writeStorage(KEYS.fingers, seed.fingers || {});
@@ -1628,6 +2035,9 @@
       writeStorage(KEYS.trips, seed.trips || []);
       writeStorage(KEYS.corrections, seed.correctionRequests || []);
       writeStorage(KEYS.tripRevisions, seed.tripRevisions || []);
+      writeStorage(KEYS.pendingOrders, seed.pendingOrders || []);
+      writeStorage(KEYS.incomingStock, seed.incomingStock || []);
+      writeStorage(KEYS.planningSettings, seed.planningSettings || { safetyBufferFull: 0 });
       removeStorage(KEYS.roleOverride);
       writeStorage(KEYS.session, { employeeId: "EMP-001", signedOut: false });
       return Promise.resolve(true);
