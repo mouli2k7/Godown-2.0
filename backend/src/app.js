@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const zlib = require("zlib");
 const express = require("express");
 const cookieParser = require("cookie-parser");
@@ -64,22 +65,78 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   const textFileCache = new Map();
 
-  function readCachedAsset(absPath) {
+  function computeAssetVersionTag() {
+    const hash = crypto.createHash("sha1");
+    const assetsDir = path.join(projectRoot, "assets");
+    try {
+      const walk = (dir) => {
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) walk(full);
+          else if (!ent.name.startsWith(".")) {
+            const st = fs.statSync(full);
+            hash.update(`${ent.name}:${st.size}:${Math.trunc(st.mtimeMs)};`);
+          }
+        }
+      };
+      walk(assetsDir);
+    } catch (_) {
+      hash.update("v1");
+    }
+    return hash.digest("hex").slice(0, 10);
+  }
+
+  const assetVersionTag = computeAssetVersionTag();
+
+  function minifyCssText(css) {
+    return css
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\s+/g, " ")
+      .replace(/\s*([{}:;,])\s*/g, "$1")
+      .replace(/;}/g, "}")
+      .trim();
+  }
+
+  function transformServedHtml(htmlText, isRootIndex) {
+    const prefix = isRootIndex ? "" : "../";
+    let out = htmlText
+      // Server mode reads live PostgreSQL via /api/*; skip file://-only seed bundle.
+      .replace(/<script\b[^>]*\bsrc="(?:\.\.\/)?assets\/js\/seed-data\.js(?:\?[^"]*)?"[^>]*>\s*<\/script>\s*/gi, "")
+      // Version CSS/JS/image URLs so browsers cache immutable assets for 1 year.
+      .replace(
+        /((?:href|src)=")((?:\.\.\/)?assets\/(?:css|js|img)\/[^"?#]+)(\?[^"#]*)?(")/gi,
+        (_, p1, p2, _q, p4) => `${p1}${p2}?v=${assetVersionTag}${p4}`
+      );
+    // Inject non-blocking font preloads for the 2 critical weights right before the first stylesheet.
+    const preloadBlock =
+      `<link rel="preload" href="${prefix}assets/fonts/source-sans-3-400.woff2" as="font" type="font/woff2" crossorigin>\n  ` +
+      `<link rel="preload" href="${prefix}assets/fonts/barlow-condensed-600.woff2" as="font" type="font/woff2" crossorigin>\n  `;
+    out = out.replace(/<link\s+rel="stylesheet"/i, (m) => preloadBlock + m);
+    return out;
+  }
+
+  function readCachedAsset(absPath, { minifyCss = false, transformHtml = false, isRootIndex = false } = {}) {
+    const cacheKey = `${absPath}|${minifyCss ? "mincss" : ""}|${transformHtml ? "html" : ""}`;
     const stat = config.isProduction ? null : fs.statSync(absPath);
-    const cached = textFileCache.get(absPath);
+    const cached = textFileCache.get(cacheKey);
     if (cached && (config.isProduction || cached.mtimeMs === stat.mtimeMs)) {
       return cached;
     }
-    const raw = fs.readFileSync(absPath);
+    let raw = fs.readFileSync(absPath);
+    if (minifyCss) {
+      raw = Buffer.from(minifyCssText(raw.toString("utf8")), "utf8");
+    } else if (transformHtml) {
+      raw = Buffer.from(transformServedHtml(raw.toString("utf8"), isRootIndex), "utf8");
+    }
     const gzip = zlib.gzipSync(raw, { level: 6 });
     const etag = `"${raw.length.toString(16)}-${(stat ? stat.mtimeMs : 1).toString(16)}"`;
     const entry = { raw, gzip, etag, mtimeMs: stat ? stat.mtimeMs : 1 };
-    textFileCache.set(absPath, entry);
+    textFileCache.set(cacheKey, entry);
     return entry;
   }
 
-  function sendOptimizedTextFile(req, res, absPath, { contentType, cacheControl }) {
-    const entry = readCachedAsset(absPath);
+  function sendOptimizedTextFile(req, res, absPath, { contentType, cacheControl, minifyCss, transformHtml, isRootIndex }) {
+    const entry = readCachedAsset(absPath, { minifyCss, transformHtml, isRootIndex });
     res.setHeader("Content-Type", contentType);
     res.setHeader("Cache-Control", cacheControl);
     res.setHeader("ETag", entry.etag);
@@ -105,7 +162,8 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     if (!absPath.startsWith(assetsRoot) || !fs.existsSync(absPath)) {
       return next();
     }
-    const contentType = /\.css$/i.test(absPath)
+    const isCss = /\.css$/i.test(absPath);
+    const contentType = isCss
       ? "text/css; charset=utf-8"
       : /\.js$/i.test(absPath)
         ? "application/javascript; charset=utf-8"
@@ -113,7 +171,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     const cacheControl = req.query && req.query.v
       ? "public, max-age=31536000, immutable"
       : "public, max-age=3600";
-    return sendOptimizedTextFile(req, res, absPath, { contentType, cacheControl });
+    return sendOptimizedTextFile(req, res, absPath, { contentType, cacheControl, minifyCss: isCss });
   });
 
   app.use(
@@ -125,7 +183,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
         if (/\.(woff2|woff)$/i.test(filePath)) {
           res.setHeader("Cache-Control", "public, max-age=2592000, immutable");
         } else if (/\.(png|svg|jpg|jpeg|webp)$/i.test(filePath)) {
-          res.setHeader("Cache-Control", "public, max-age=604800");
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
         } else {
           res.setHeader("Cache-Control", "public, max-age=3600");
         }
@@ -174,9 +232,12 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
 
   function sendHtmlPage(req, res, ...segments) {
     const absPath = path.join(projectRoot, ...segments);
+    const isRootIndex = segments.length === 1 && segments[0] === "index.html";
     return sendOptimizedTextFile(req, res, absPath, {
       contentType: "text/html; charset=utf-8",
-      cacheControl: "private, no-cache"
+      cacheControl: "private, no-cache",
+      transformHtml: true,
+      isRootIndex
     });
   }
 
