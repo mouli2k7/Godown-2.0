@@ -20,7 +20,7 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${escapeHtml(title)} — [Dealership name]</title>
+  <title>${escapeHtml(title)} — Rajahmundry Gas Company</title>
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -32,7 +32,7 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
   </div>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="dealership-name" href="/pages/login.html">[Dealership name]</a>
+      <a class="dealership-name" href="/pages/login.html">Rajahmundry Gas Company</a>
     </div>
   </header>
   <main class="container">

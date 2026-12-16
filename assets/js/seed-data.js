@@ -5,7 +5,7 @@
 
 window.HPG_SEED = {
   dealership: {
-    name: "[Dealership name]",
+    name: "Rajahmundry Gas Company",
     city: "Rajahmundry",
     state: "Andhra Pradesh",
     timezone: "Asia/Kolkata"

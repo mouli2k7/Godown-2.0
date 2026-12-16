@@ -338,7 +338,7 @@
     getDealership: function () {
       var seed = window.HPG_SEED || {};
       return clone(seed.dealership || {
-        name: "[Dealership name]",
+        name: "Rajahmundry Gas Company",
         city: "Rajahmundry",
         timezone: "Asia/Kolkata"
       });
