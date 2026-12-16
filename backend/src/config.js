@@ -68,14 +68,14 @@ function assertServerConfig(cfg) {
   if (WEAK_SECRETS.has(String(cfg.sessionSecret || "").trim())) {
     throw new Error("SESSION_SECRET must be set to a strong secret in .env.");
   }
-  if (cfg.isProduction && String(cfg.sessionSecret).length < 32) {
-    throw new Error("SESSION_SECRET must be at least 32 characters in production.");
-  }
   if (!VALID_SCANNER_MODES.includes(cfg.scannerMode)) {
     throw new Error(`Invalid SCANNER_MODE "${cfg.scannerMode}". Expected one of: none, simulator, device.`);
   }
   if (cfg.isProduction && cfg.scannerMode === "simulator") {
     throw new Error("Refusing to start: SCANNER_MODE=simulator is not allowed when NODE_ENV=production.");
+  }
+  if (cfg.isProduction && String(cfg.sessionSecret).length < 32) {
+    throw new Error("SESSION_SECRET must be at least 32 characters in production.");
   }
 }
 

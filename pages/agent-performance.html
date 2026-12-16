@@ -166,7 +166,7 @@
               rowsHtml +
               '<tr class="total">' +
               "<td>Total</td>" +
-              "<td>" + Number(tot.attendedCount || 0) + " attended</td>" +
+              '<td data-label="Attendance">' + Number(tot.attendedCount || 0) + " attended</td>" +
               '<td data-label="Trips completed" class="num tabular-nums"><span class="figure">' + Number(tot.tripsCompleted || 0) + "</span></td>" +
               '<td data-label="Dispatched on trips" class="num tabular-nums">' + Number(tot.dispatched || 0) + "</td>" +
               '<td data-label="Returned undelivered" class="num tabular-nums">' + Number(tot.returnedUndelivered || 0) + "</td>" +
