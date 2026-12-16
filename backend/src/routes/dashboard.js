@@ -1,6 +1,18 @@
 const express = require("express");
 const { requireAuth } = require("../middleware/auth");
 const { getModulesForRole, getRoleLabel } = require("../permissions");
+const { computeBalances } = require("../services/stockService");
+
+async function safeQuery(fn, fallbackValue) {
+  try {
+    return await fn();
+  } catch (err) {
+    if (/Unsupported query|Unhandled.*SQL/i.test(String(err && err.message))) {
+      return fallbackValue;
+    }
+    throw err;
+  }
+}
 
 function createDashboardRouter({ pool }) {
   const router = express.Router();
@@ -16,33 +28,90 @@ function createDashboardRouter({ pool }) {
       };
 
       if (role === "admin") {
-        const usersCountRes = await pool.query(
-          `SELECT
-             COUNT(*) FILTER (WHERE active = TRUE)::int AS active_count,
-             COUNT(*) FILTER (WHERE active = FALSE)::int AS inactive_count
-           FROM users`
-        );
-        const auditCountRes = await pool.query(
-          "SELECT COUNT(*)::int AS audit_count FROM audit_log"
-        );
-        let pendingCorrectionsCount = 0;
-        try {
-          const pendingCorrRes = await pool.query(
-            "SELECT COUNT(*)::int AS pending_count FROM correction_requests WHERE status = 'pending'"
-          );
-          pendingCorrectionsCount = Number(pendingCorrRes.rows[0]?.pending_count || 0);
-        } catch (corrErr) {
-          if (!/Unsupported query|Unhandled in-memory SQL/i.test(corrErr.message)) {
-            throw corrErr;
-          }
-        }
+        const [
+          usersCountRes,
+          auditCountRes,
+          pendingCorrRes,
+          balances,
+          ordersRes,
+          tripsRes,
+          tripReqRes,
+          countsRes
+        ] = await Promise.all([
+          pool.query(
+            `SELECT
+               COUNT(*) FILTER (WHERE active = TRUE)::int AS active_count,
+               COUNT(*) FILTER (WHERE active = FALSE)::int AS inactive_count
+             FROM users`
+          ),
+          pool.query("SELECT COUNT(*)::int AS audit_count FROM audit_log"),
+          safeQuery(
+            () => pool.query("SELECT COUNT(*)::int AS pending_count FROM correction_requests WHERE status = 'pending'"),
+            { rows: [{ pending_count: 0 }] }
+          ),
+          safeQuery(
+            () => computeBalances(pool),
+            { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0, totalTracked: 0 }
+          ),
+          safeQuery(
+            () =>
+              pool.query(
+                `SELECT
+                   COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_orders_count,
+                   COALESCE(SUM(full_quantity) FILTER (WHERE status = 'pending'), 0)::int AS pending_bookings_cylinders,
+                   COALESCE(SUM(full_quantity) FILTER (WHERE status = 'cancelled'), 0)::int AS cancelled_orders_cylinders
+                 FROM pending_orders`
+              ),
+            { rows: [{ pending_orders_count: 0, pending_bookings_cylinders: 0, cancelled_orders_cylinders: 0 }] }
+          ),
+          safeQuery(
+            () =>
+              pool.query(
+                `SELECT
+                   COUNT(*) FILTER (WHERE status = 'open')::int AS open_trips_count,
+                   COALESCE(SUM(full_dispatched) FILTER (WHERE status = 'cancelled'), 0)::int AS cancelled_dispatch_cylinders
+                 FROM trips`
+              ),
+            { rows: [{ open_trips_count: 0, cancelled_dispatch_cylinders: 0 }] }
+          ),
+          safeQuery(
+            () => pool.query("SELECT COUNT(*)::int AS pending_trip_requests FROM trip_requests WHERE status = 'pending'"),
+            { rows: [{ pending_trip_requests: 0 }] }
+          ),
+          safeQuery(
+            () => pool.query("SELECT COUNT(*)::int AS discrepancy_count FROM physical_stock_counts WHERE status = 'discrepancy_flagged'"),
+            { rows: [{ discrepancy_count: 0 }] }
+          )
+        ]);
+
+        const activeStaffCount = Number(usersCountRes.rows[0].active_count || 0);
+        const inactiveStaffCount = Number(usersCountRes.rows[0].inactive_count || 0);
+        const ordRow = ordersRes.rows[0] || {};
+        const trpRow = tripsRes.rows[0] || {};
 
         payload.stats = {
-          activeStaffCount: Number(usersCountRes.rows[0].active_count || 0),
-          inactiveStaffCount: Number(usersCountRes.rows[0].inactive_count || 0),
+          activeStaffCount,
+          inactiveStaffCount,
+          totalStaffCount: activeStaffCount + inactiveStaffCount,
           auditEntryCount: Number(auditCountRes.rows[0].audit_count || 0),
-          pendingCorrectionsCount,
-          definedRolesCount: 6
+          pendingCorrectionsCount: Number((pendingCorrRes.rows[0] && pendingCorrRes.rows[0].pending_count) || 0),
+          definedRolesCount: 6,
+          stockFull: Number(balances.full || 0),
+          stockEmpty: Number(balances.empty || 0),
+          stockDamaged: Number(balances.damaged || 0),
+          stockMissing: Number(balances.missing_disputed || 0),
+          stockAtPlant: Number(balances.at_filling_plant || 0),
+          stockWithAgents: Number(balances.with_agents || 0),
+          stockTotal: Number(balances.totalTracked || 0),
+          pendingBookingsCount: Number(ordRow.pending_orders_count || 0),
+          pendingBookingsCylinders: Number(ordRow.pending_bookings_cylinders || 0),
+          cancelledOrdersCylinders: Number(ordRow.cancelled_orders_cylinders || 0),
+          cancelledDispatchCylinders: Number(trpRow.cancelled_dispatch_cylinders || 0),
+          cylindersCancelled:
+            Number(ordRow.cancelled_orders_cylinders || 0) + Number(trpRow.cancelled_dispatch_cylinders || 0),
+          openTripsCount: Number(trpRow.open_trips_count || 0),
+          pendingTripRequestsCount: Number((tripReqRes.rows[0] && tripReqRes.rows[0].pending_trip_requests) || 0),
+          unresolvedDiscrepanciesCount: Number((countsRes.rows[0] && countsRes.rows[0].discrepancy_count) || 0)
         };
       }
 

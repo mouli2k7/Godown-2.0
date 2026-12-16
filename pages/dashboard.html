@@ -33,6 +33,89 @@
       justify-content: space-between;
       gap: var(--space-3);
     }
+
+    .exec-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-5);
+    }
+
+    @media (min-width: 900px) {
+      .exec-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .chart-card {
+      background-color: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-panel);
+      padding: var(--space-5);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+
+    .chart-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-3);
+      border-bottom: 1px solid var(--rule);
+      padding-bottom: var(--space-3);
+    }
+
+    .chart-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .metric-bars {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-3);
+    }
+
+    .metric-bar-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .metric-bar-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-3);
+      font-size: 0.9375rem;
+    }
+
+    .metric-bar-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background-color: var(--paper-tint);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .metric-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background-color: var(--blue-600);
+    }
+
+    .metric-bar-fill-muted {
+      background-color: var(--ink-muted);
+    }
+
+    .metric-bar-fill-alert {
+      background-color: var(--red-600);
+    }
   </style>
 </head>
 <body>
@@ -239,8 +322,8 @@
           var modules = summary.modules || roleModules[role] || [];
 
           var headerActions = role === "admin"
-            ? '<a class="btn btn-primary" href="staff.html">Manage staff</a>' +
-              '<a class="btn btn-secondary" href="audit-log.html">View audit log</a>'
+            ? '<a class="btn btn-primary" href="daily-report.html">Daily report</a>' +
+              '<a class="btn btn-secondary" href="planning.html">Stock planning</a>'
             : "";
 
           var roleNotice = "";
@@ -254,34 +337,110 @@
               "</div>";
           }
 
-          var adminSummarySection = "";
           if (role === "admin" && stats) {
-            adminSummarySection =
-              '<section class="section" aria-labelledby="foundation-tally-heading">' +
-              '<h2 id="foundation-tally-heading" class="sr-only">Application foundation totals</h2>' +
+            var sFull = Number(stats.stockFull || 0);
+            var sEmpty = Number(stats.stockEmpty || 0);
+            var sAgents = Number(stats.stockWithAgents || 0);
+            var sDmg = Number(stats.stockDamaged || 0) + Number(stats.stockMissing || 0);
+            var sBookings = Number(stats.pendingBookingsCylinders || 0);
+            var sCancelled = Number(stats.cylindersCancelled || 0);
+
+            var cylinderBars = [
+              { label: "Full stock", value: sFull, fill: "#0A4DA2", href: "stock.html" },
+              { label: "Empty stock", value: sEmpty, fill: "#1B63C6", href: "stock.html" },
+              { label: "With agents", value: sAgents, fill: "#7C8CA5", href: "trips.html" },
+              { label: "Bookings left", value: sBookings, fill: "#083E83", href: "planning.html" },
+              { label: "Cancelled", value: sCancelled, fill: "#D3262E", href: "planning.html" },
+              { label: "Damaged / miss", value: sDmg, fill: "#B01E25", href: "stock-count.html" }
+            ];
+
+            var maxCyl = Math.max(10, Math.max.apply(null, cylinderBars.map(function (b) { return b.value; })));
+            var svgWidth = 520;
+            var svgHeight = 220;
+            var chartLeft = 36;
+            var chartBottom = 178;
+            var chartTop = 20;
+            var chartPlotH = chartBottom - chartTop;
+            var slotW = (svgWidth - chartLeft - 12) / cylinderBars.length;
+            var barW = 36;
+
+            var gridSvg = [0, 0.25, 0.5, 0.75, 1].map(function (ratio) {
+              var y = Math.round(chartBottom - ratio * chartPlotH);
+              var tickVal = Math.round(maxCyl * ratio);
+              return (
+                '<line x1="' + chartLeft + '" y1="' + y + '" x2="' + (svgWidth - 8) + '" y2="' + y + '" stroke="' + (ratio === 0 ? "#0A4DA2" : "#CFDDF2") + '" stroke-width="' + (ratio === 0 ? "1.5" : "1") + '"></line>' +
+                '<text x="' + (chartLeft - 6) + '" y="' + (y + 4) + '" text-anchor="end" font-size="11" fill="#4B5B73" font-family="Source Sans 3, sans-serif">' + tickVal + "</text>"
+              );
+            }).join("");
+
+            var barsSvg = cylinderBars.map(function (b, idx) {
+              var cx = chartLeft + slotW * idx + slotW / 2;
+              var bx = Math.round(cx - barW / 2);
+              var h = b.value > 0 ? Math.max(4, Math.round((b.value / maxCyl) * chartPlotH)) : 0;
+              var by = chartBottom - h;
+              return (
+                '<g>' +
+                '<rect x="' + bx + '" y="' + by + '" width="' + barW + '" height="' + h + '" rx="4" fill="' + b.fill + '"></rect>' +
+                '<text x="' + cx + '" y="' + Math.max(12, by - 6) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#101B2E" font-family="Barlow Condensed, sans-serif">' + b.value + "</text>" +
+                '<text x="' + cx + '" y="' + (chartBottom + 18) + '" text-anchor="middle" font-size="11" fill="#4B5B73" font-family="Source Sans 3, sans-serif">' + esc(b.label) + "</text>" +
+                "</g>"
+              );
+            }).join("");
+
+            var opsMetrics = [
+              { label: "Active staff", value: Number(stats.activeStaffCount || 0), cap: Math.max(1, Number(stats.totalStaffCount || 1)), meta: Number(stats.activeStaffCount || 0) + " of " + Number(stats.totalStaffCount || 0) + " total", href: "staff.html", tone: "" },
+              { label: "Open delivery trips", value: Number(stats.openTripsCount || 0), cap: Math.max(5, Number(stats.activeStaffCount || 5)), meta: Number(stats.pendingTripRequestsCount || 0) + " dispatch request(s) waiting", href: "trips.html", tone: "" },
+              { label: "Pending corrections", value: Number(stats.pendingCorrectionsCount || 0), cap: Math.max(5, Number(stats.pendingCorrectionsCount || 0)), meta: "Awaiting admin decision", href: "corrections.html", tone: Number(stats.pendingCorrectionsCount || 0) > 0 ? "metric-bar-fill-alert" : "" },
+              { label: "Stock discrepancies", value: Number(stats.unresolvedDiscrepanciesCount || 0), cap: Math.max(3, Number(stats.unresolvedDiscrepanciesCount || 0)), meta: "Unresolved floor counts", href: "stock-count.html", tone: Number(stats.unresolvedDiscrepanciesCount || 0) > 0 ? "metric-bar-fill-alert" : "" },
+              { label: "Audit log entries", value: Number(stats.auditEntryCount || 0), cap: Math.max(10, Number(stats.auditEntryCount || 10)), meta: "Immutable activity trail", href: "audit-log.html", tone: "metric-bar-fill-muted" }
+            ];
+
+            var opsRowsHtml = opsMetrics.map(function (m) {
+              var pct = m.value > 0 ? Math.max(6, Math.min(100, Math.round((m.value / m.cap) * 100))) : 0;
+              return (
+                '<li class="metric-bar-row">' +
+                '<div class="metric-bar-top">' +
+                '<a href="' + esc(m.href) + '"><strong>' + esc(m.label) + "</strong></a>" +
+                '<span class="tabular-nums"><strong>' + m.value + '</strong> <span class="type-caption">· ' + esc(m.meta) + "</span></span>" +
+                "</div>" +
+                '<div class="metric-bar-track" aria-hidden="true"><div class="metric-bar-fill ' + m.tone + '" style="width:' + pct + '%;"></div></div>' +
+                "</li>"
+              );
+            }).join("");
+
+            root.innerHTML =
+              '<div class="page-header">' +
+              "<div>" +
+              "<h1>Daily overview</h1>" +
+              '<p class="page-subtitle">' + esc(window.HPG_UI.formatTodayIst()) + "</p>" +
+              "</div>" +
+              '<div class="page-actions">' + headerActions + "</div>" +
+              "</div>" +
+              roleNotice +
+              '<section class="section" aria-label="Headline figures">' +
               '<div class="tally">' +
-              '<div class="tally-item">' +
-              '<div class="tally-figure tally-figure-full tabular-nums">' + stats.activeStaffCount + "</div>" +
-              '<div class="tally-label">Active staff accounts</div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(stats.activeStaffCount || 0) + '</div><div class="tally-label"><a href="staff.html">Active staff</a> (' + Number(stats.totalStaffCount || 0) + ' total)</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + sFull + '</div><div class="tally-label"><a href="stock.html">Full stock</a> (' + sEmpty + ' empty)</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums">' + sBookings + '</div><div class="tally-label"><a href="planning.html">Bookings left</a> (' + Number(stats.pendingBookingsCount || 0) + ' orders)</div></div>' +
+              '<div class="tally-item"><div class="tally-figure tabular-nums' + (Number(stats.pendingCorrectionsCount || 0) > 0 || sCancelled > 0 ? " tally-figure-alert" : "") + '">' + Number(stats.pendingCorrectionsCount || 0) + '</div><div class="tally-label"><a href="corrections.html">Pending corrections</a></div></div>' +
               "</div>" +
-              '<div class="tally-item">' +
-              '<div class="tally-figure tabular-nums">' + stats.inactiveStaffCount + "</div>" +
-              '<div class="tally-label">Inactive accounts</div>' +
-              "</div>" +
-              '<div class="tally-item">' +
-              '<div class="tally-figure tabular-nums">' + Number(stats.pendingCorrectionsCount || 0) + "</div>" +
-              '<div class="tally-label"><a href="corrections.html">Pending corrections</a></div>' +
-              "</div>" +
-              '<div class="tally-item">' +
-              '<div class="tally-figure tabular-nums">' + stats.auditEntryCount + "</div>" +
-              '<div class="tally-label">Audit log entries</div>' +
-              "</div>" +
-              '<div class="tally-item">' +
-              '<div class="tally-figure tabular-nums">' + stats.definedRolesCount + "</div>" +
-              '<div class="tally-label">Defined staff roles</div>' +
-              "</div>" +
+              "</section>" +
+              '<section class="section" aria-label="Dealership summary charts">' +
+              '<div class="exec-grid">' +
+              '<article class="chart-card">' +
+              '<div class="chart-head"><h2>Stock &amp; booking summary (cylinders)</h2><a class="type-caption" href="stock.html">View stock</a></div>' +
+              '<svg class="chart-svg" viewBox="0 0 ' + svgWidth + " " + svgHeight + '" role="img" aria-label="Bar chart of cylinder stock, bookings left, and cancelled cylinders">' +
+              gridSvg +
+              barsSvg +
+              "</svg>" +
+              "</article>" +
+              '<article class="chart-card">' +
+              '<div class="chart-head"><h2>Staff, operations &amp; audit trail</h2><a class="type-caption" href="audit-log.html">Open audit log</a></div>' +
+              '<ul class="metric-bars">' + opsRowsHtml + "</ul>" +
+              "</article>" +
               "</div>" +
               "</section>";
+            return;
           }
 
           var cardsHtml = modules
@@ -340,7 +499,6 @@
             (headerActions ? '<div class="page-actions">' + headerActions + "</div>" : "") +
             "</div>" +
             roleNotice +
-            adminSummarySection +
             '<section class="section" aria-labelledby="modules-heading">' +
             '<div class="section-header">' +
             '<h2 id="modules-heading">Modules for ' + esc(roleLabel) + "</h2>" +

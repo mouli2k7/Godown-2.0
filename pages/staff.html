@@ -54,6 +54,7 @@
           '<button type="button" id="new-staff-btn" class="btn btn-primary">Add staff member</button>' +
           "</div>" +
           "</div>" +
+          '<section id="staff-tally-wrap" class="section" aria-label="Staff summary"></section>' +
           '<section id="staff-form-section" class="section is-hidden" aria-labelledby="staff-form-heading">' +
           '<div class="panel stack-4" style="max-width: 40rem;">' +
           '<div class="cluster" style="justify-content: space-between;">' +
@@ -249,6 +250,20 @@
 
         function renderTable() {
           window.HPG_API.getEmployees().then(function (all) {
+            var tallyWrap = document.getElementById("staff-tally-wrap");
+            if (tallyWrap) {
+              var activeCount = all.filter(function (e) { return e.active; }).length;
+              var inactiveCount = all.length - activeCount;
+              var deliveryCount = all.filter(function (e) { return e.active && e.role === "delivery"; }).length;
+              tallyWrap.innerHTML =
+                '<div class="tally">' +
+                '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + all.length + '</div><div class="tally-label">Total staff</div></div>' +
+                '<div class="tally-item"><div class="tally-figure tabular-nums">' + activeCount + '</div><div class="tally-label">Active accounts</div></div>' +
+                '<div class="tally-item"><div class="tally-figure tabular-nums">' + deliveryCount + '</div><div class="tally-label">Delivery agents</div></div>' +
+                '<div class="tally-item"><div class="tally-figure tabular-nums' + (inactiveCount > 0 ? " tally-figure-alert" : "") + '">' + inactiveCount + '</div><div class="tally-label">Inactive</div></div>' +
+                "</div>";
+            }
+
             var q = searchInput.value.trim().toLowerCase();
             var rFilter = roleFilter.value;
             var sFilter = statusFilter.value;

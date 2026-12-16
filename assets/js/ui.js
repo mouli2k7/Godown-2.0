@@ -57,7 +57,9 @@
     check:
       '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
     cross:
-      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
+    chevronDown:
+      '<svg class="icon-sm sidebar-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>'
   };
 
   function escapeHtml(str) {
@@ -466,23 +468,56 @@
         if (!context.isSignedIn) {
           sidebarRoot.classList.add("is-hidden");
         } else {
-          var items = window.HPG_AUTH.getMenuItemsForRole(context.effectiveRole);
-          var linksHtml = items
-            .map(function (item) {
-              var activeClass = item.pageKey === pageKey ? " is-active" : "";
-              var ariaCurrent = item.pageKey === pageKey ? ' aria-current="page"' : "";
+          var groups = typeof window.HPG_AUTH.getMenuGroupsForRole === "function"
+            ? window.HPG_AUTH.getMenuGroupsForRole(context.effectiveRole)
+            : [];
+
+          var navHtml = groups
+            .map(function (grp) {
+              var sectionClass = grp.separate ? " sidebar-group-separate" : "";
+              if (grp.items.length === 1) {
+                var single = grp.items[0];
+                var activeClass = single.pageKey === pageKey ? " is-active" : "";
+                var ariaCurrent = single.pageKey === pageKey ? ' aria-current="page"' : "";
+                return (
+                  '<li class="sidebar-group' + sectionClass + '">' +
+                  '<a class="sidebar-link' + activeClass + '" href="' + escapeHtml(single.href) + '"' + ariaCurrent + ' title="' + escapeHtml(single.label) + '">' +
+                  (ICONS[single.pageKey] || ICONS[grp.icon] || "") +
+                  '<span class="sidebar-label">' + escapeHtml(single.label) + "</span>" +
+                  "</a></li>"
+                );
+              }
+
+              var hasActive = grp.items.some(function (it) {
+                return it.pageKey === pageKey || (pageKey === "trip-detail" && it.pageKey === "trips");
+              });
+              var subLinks = grp.items
+                .map(function (item) {
+                  var isItemActive = item.pageKey === pageKey || (pageKey === "trip-detail" && item.pageKey === "trips");
+                  var subActiveClass = isItemActive ? " is-active" : "";
+                  var subAria = isItemActive ? ' aria-current="page"' : "";
+                  return (
+                    '<li><a class="sidebar-sublink' + subActiveClass + '" href="' + escapeHtml(item.href) + '"' + subAria + ' title="' + escapeHtml(item.label) + '">' +
+                    (ICONS[item.pageKey] || "") +
+                    '<span class="sidebar-label">' + escapeHtml(item.label) + "</span>" +
+                    "</a></li>"
+                  );
+                })
+                .join("");
+
               return (
-                '<li><a class="sidebar-link' +
-                activeClass +
-                '" href="' +
-                escapeHtml(item.href) +
-                '"' +
-                ariaCurrent +
-                ">" +
-                (ICONS[item.pageKey] || "") +
-                '<span class="sidebar-label">' +
-                escapeHtml(item.label) +
-                "</span></a></li>"
+                '<li class="sidebar-group' + sectionClass + (hasActive ? " is-open" : "") + '" data-sidebar-group="' + escapeHtml(grp.key) + '">' +
+                '<button type="button" class="sidebar-group-btn' + (hasActive ? " is-group-active" : "") + '" aria-expanded="' + (hasActive ? "true" : "false") + '" title="' + escapeHtml(grp.label) + '">' +
+                '<span class="sidebar-group-title">' +
+                (ICONS[grp.icon] || "") +
+                '<span class="sidebar-label">' + escapeHtml(grp.label) + "</span>" +
+                "</span>" +
+                ICONS.chevronDown +
+                "</button>" +
+                '<ul class="sidebar-subnav' + (hasActive ? "" : " is-hidden") + '">' +
+                subLinks +
+                "</ul>" +
+                "</li>"
               );
             })
             .join("");
@@ -490,9 +525,27 @@
           sidebarRoot.innerHTML =
             '<nav aria-label="Main navigation">' +
             '<ul class="sidebar-nav">' +
-            linksHtml +
+            navHtml +
             "</ul>" +
             "</nav>";
+
+          sidebarRoot.querySelectorAll(".sidebar-group-btn").forEach(function (groupBtn) {
+            groupBtn.addEventListener("click", function () {
+              var parentLi = groupBtn.closest("[data-sidebar-group]");
+              var subList = parentLi ? parentLi.querySelector(".sidebar-subnav") : null;
+              if (!parentLi || !subList) return;
+              var willOpen = subList.classList.contains("is-hidden");
+              if (willOpen) {
+                parentLi.classList.add("is-open");
+                subList.classList.remove("is-hidden");
+                groupBtn.setAttribute("aria-expanded", "true");
+              } else {
+                parentLi.classList.remove("is-open");
+                subList.classList.add("is-hidden");
+                groupBtn.setAttribute("aria-expanded", "false");
+              }
+            });
+          });
 
           var mobileBtn = document.getElementById("hpg-mobile-menu-btn");
           if (mobileBtn) {

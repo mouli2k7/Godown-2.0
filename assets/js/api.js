@@ -426,15 +426,43 @@
       ensureSeeded();
       var employees = readStorage(KEYS.employees) || [];
       var logs = readStorage(KEYS.auditLog) || [];
+      var ledger = readStorage(KEYS.stockLedger) || [];
+      var orders = readStorage(KEYS.pendingOrders) || [];
+      var trips = readStorage(KEYS.trips) || [];
+      var corrections = readStorage(KEYS.corrections) || [];
+      var tripReqs = readStorage(KEYS.tripRequests) || [];
+      var counts = readStorage(KEYS.physicalCounts) || [];
+      var bal = computeProtoStockBalances(ledger);
       var activeCount = employees.filter(function (e) { return e.active; }).length;
+      var pendingOrders = orders.filter(function (o) { return o.status === "pending"; });
+      var cancelledOrdersCyl = orders.filter(function (o) { return o.status === "cancelled"; }).reduce(function (s, o) { return s + Number(o.fullQuantity || 0); }, 0);
+      var cancelledTripsCyl = trips.filter(function (t) { return t.status === "cancelled"; }).reduce(function (s, t) { return s + Number(t.fullDispatched || 0); }, 0);
+
       return Promise.resolve({
         ok: true,
         summary: {
           stats: {
             activeStaffCount: activeCount,
             inactiveStaffCount: employees.length - activeCount,
+            totalStaffCount: employees.length,
             auditEntryCount: logs.length,
-            definedRolesCount: 6
+            pendingCorrectionsCount: corrections.filter(function (c) { return c.status === "pending"; }).length,
+            definedRolesCount: 6,
+            stockFull: bal.full,
+            stockEmpty: bal.empty,
+            stockDamaged: bal.damaged,
+            stockMissing: bal.missing_disputed,
+            stockAtPlant: bal.at_filling_plant,
+            stockWithAgents: bal.with_agents,
+            stockTotal: bal.totalTracked,
+            pendingBookingsCount: pendingOrders.length,
+            pendingBookingsCylinders: pendingOrders.reduce(function (s, o) { return s + Number(o.fullQuantity || 0); }, 0),
+            cancelledOrdersCylinders: cancelledOrdersCyl,
+            cancelledDispatchCylinders: cancelledTripsCyl,
+            cylindersCancelled: cancelledOrdersCyl + cancelledTripsCyl,
+            openTripsCount: trips.filter(function (t) { return t.status === "open"; }).length,
+            pendingTripRequestsCount: tripReqs.filter(function (r) { return r.status === "pending"; }).length,
+            unresolvedDiscrepanciesCount: counts.filter(function (c) { return c.status === "discrepancy_flagged"; }).length
           }
         }
       });

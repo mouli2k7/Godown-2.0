@@ -68,106 +68,133 @@
   var MENU_ITEMS = [
     {
       pageKey: "dashboard",
+      group: "overview",
       label: "Daily overview",
       href: "dashboard.html",
       roles: ["admin", "office", "godown", "godown_manager", "delivery", "driver"]
     },
     {
       pageKey: "attendance",
+      group: "attendance",
       label: "Attendance",
       href: "attendance.html",
       roles: ["admin", "office", "godown", "godown_manager", "delivery", "driver"]
     },
     {
       pageKey: "attendance-kiosk",
+      group: "attendance",
       label: "Attendance kiosk",
       href: "attendance-kiosk.html",
       roles: ["admin", "office"]
     },
     {
+      pageKey: "finger-enrollment",
+      group: "attendance",
+      label: "Finger enrollment",
+      href: "finger-enrollment.html",
+      roles: ["admin"]
+    },
+    {
       pageKey: "stock",
+      group: "stock",
       label: "Stock balances",
       href: "stock.html",
       roles: ["admin", "godown_manager", "godown", "office"]
     },
     {
       pageKey: "stock-ledger",
+      group: "stock",
       label: "Stock ledger",
       href: "stock-ledger.html",
       roles: ["admin", "godown_manager", "godown", "office"]
     },
     {
       pageKey: "stock-count",
+      group: "stock",
       label: "Physical count",
       href: "stock-count.html",
       roles: ["admin", "godown_manager", "godown"]
     },
     {
+      pageKey: "trips",
+      group: "trips",
+      label: "Trips",
+      href: "trips.html",
+      roles: ["admin", "godown_manager", "godown", "office", "delivery"]
+    },
+    {
       pageKey: "dispatch",
+      group: "trips",
       label: "Dispatch",
       href: "dispatch.html",
       roles: ["admin", "godown_manager", "godown"]
     },
     {
       pageKey: "return",
+      group: "trips",
       label: "Return",
       href: "return.html",
       roles: ["admin", "godown_manager", "godown"]
     },
     {
-      pageKey: "trips",
-      label: "Trips",
-      href: "trips.html",
-      roles: ["admin", "godown_manager", "godown", "office", "delivery"]
-    },
-    {
       pageKey: "corrections",
+      group: "trips",
       label: "Corrections",
       href: "corrections.html",
       roles: ["admin", "godown_manager", "godown", "office", "delivery"]
     },
     {
       pageKey: "staff",
+      group: "staff",
       label: "Staff accounts",
       href: "staff.html",
       roles: ["admin"]
     },
     {
-      pageKey: "finger-enrollment",
-      label: "Finger enrollment",
-      href: "finger-enrollment.html",
-      roles: ["admin"]
-    },
-    {
       pageKey: "staff-profile",
+      group: "staff",
       label: "My profile",
       href: "staff-profile.html",
-      roles: ["office", "godown", "godown_manager", "delivery", "driver"]
+      roles: ["admin", "office", "godown", "godown_manager", "delivery", "driver"]
     },
     {
       pageKey: "daily-report",
+      group: "progress",
       label: "Daily report",
       href: "daily-report.html",
       roles: ["admin"]
     },
     {
       pageKey: "agent-performance",
+      group: "progress",
       label: "Agent performance",
       href: "agent-performance.html",
       roles: ["admin"]
     },
     {
       pageKey: "planning",
+      group: "progress",
       label: "Stock planning",
       href: "planning.html",
       roles: ["admin"]
     },
     {
       pageKey: "audit-log",
+      group: "audit",
       label: "Audit log",
       href: "audit-log.html",
       roles: ["admin"]
     }
+  ];
+
+  var MENU_GROUPS = [
+    { key: "overview", label: "Daily overview", icon: "dashboard", separate: false },
+    { key: "attendance", label: "Attendance", icon: "attendance", separate: false },
+    { key: "stock", label: "Stock", icon: "stock", separate: false },
+    { key: "trips", label: "Trips", icon: "trips", separate: false },
+    { key: "staff", label: "Staff", icon: "staff", separate: false },
+    { key: "progress", label: "Progress", icon: "daily-report", separate: false },
+    { key: "audit", label: "Audit log", icon: "audit-log", separate: true }
   ];
 
   window.HPG_AUTH = {
@@ -234,6 +261,22 @@
     getMenuItemsForRole: function (roleKey) {
       return MENU_ITEMS.filter(function (item) {
         return item.roles.indexOf(roleKey) !== -1;
+      });
+    },
+
+    getMenuGroupsForRole: function (roleKey) {
+      var allowed = this.getMenuItemsForRole(roleKey);
+      return MENU_GROUPS.map(function (grp) {
+        var items = allowed.filter(function (it) { return it.group === grp.key; });
+        return {
+          key: grp.key,
+          label: grp.label,
+          icon: grp.icon,
+          separate: grp.separate,
+          items: items
+        };
+      }).filter(function (grp) {
+        return grp.items.length > 0;
       });
     },
 
