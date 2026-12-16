@@ -45,7 +45,10 @@
 
   <header class="topbar">
     <div class="topbar-inner">
-      <a id="login-dealership-name" class="dealership-name" href="../index.html">Rajahmundry Gas Company</a>
+      <a id="login-dealership-name" class="dealership-name" href="../index.html">
+        <img class="dealership-logo" src="../assets/img/hp-gas-logo.png" alt="HP Gas logo">
+        <span id="login-dealership-name-text">Rajahmundry Gas Company</span>
+      </a>
       <div id="login-topbar-actions" class="topbar-actions">
         <a class="btn btn-quiet" href="../index.html">Phase launcher</a>
       </div>
@@ -126,7 +129,7 @@
     (function () {
       var serverMode = window.HPG_API.isServerMode();
       var dealership = window.HPG_API.getDealership();
-      var nameEl = document.getElementById("login-dealership-name");
+      var nameEl = document.getElementById("login-dealership-name-text");
       if (nameEl) {
         nameEl.textContent = dealership.name;
       }

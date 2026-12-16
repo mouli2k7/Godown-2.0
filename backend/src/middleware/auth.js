@@ -32,7 +32,7 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
   </div>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="dealership-name" href="/pages/login.html">Rajahmundry Gas Company</a>
+      <a class="dealership-name" href="/pages/login.html"><img class="dealership-logo" src="/assets/img/hp-gas-logo.png" alt="HP Gas logo"><span>Rajahmundry Gas Company</span></a>
     </div>
   </header>
   <main class="container">

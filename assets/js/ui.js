@@ -433,7 +433,10 @@
           '<div class="topbar-brand">' +
           menuButton +
           '<a class="dealership-name" href="dashboard.html">' +
+          '<img class="dealership-logo" src="../assets/img/hp-gas-logo.png" alt="HP Gas logo">' +
+          "<span>" +
           escapeHtml(dealership.name) +
+          "</span>" +
           "</a>" +
           "</div>" +
           '<div class="topbar-actions">' +
