@@ -133,7 +133,8 @@
           "</div>" +
           "</div>" +
           '<div id="staff-table-wrap" class="ledger-wrap"></div>' +
-          "</section>";
+          "</section>" +
+          '<section id="kiosk-devices-section" class="section" aria-labelledby="kiosk-devices-heading"></section>';
 
         var formSection = document.getElementById("staff-form-section");
         var formHeading = document.getElementById("staff-form-heading");
@@ -402,6 +403,104 @@
         statusFilter.addEventListener("change", renderTable);
 
         renderTable();
+
+        var kioskSec = document.getElementById("kiosk-devices-section");
+        function renderKiosks() {
+          if (!kioskSec || !window.HPG_API.isServerMode()) return;
+          Promise.all([
+            window.HPG_API.listKioskDevices(),
+            window.HPG_API.getThisDeviceTrust()
+          ]).then(function (results) {
+            var listRes = results[0];
+            var meRes = results[1];
+            if (!listRes.ok) return;
+            var devices = (listRes.data && listRes.data.devices) || [];
+            var enforced = Boolean(listRes.data && listRes.data.enforced);
+            var thisTrusted = meRes.ok && meRes.data && meRes.data.trusted ? meRes.data.device : null;
+
+            var statusAlert = thisTrusted
+              ? '<div class="alert alert-success" style="margin-bottom:var(--space-4);"><div class="alert-body">' + window.HPG_UI.ICONS.check + "<span>This browser is currently trusted as <strong>" + esc(thisTrusted.deviceCode + " · " + thisTrusted.deviceName) + "</strong> (" + esc(thisTrusted.deviceScope) + ").</span></div></div>"
+              : '<div class="alert alert-info" style="margin-bottom:var(--space-4);"><div class="alert-body">' + window.HPG_UI.ICONS.info + "<span>This browser is not registered as a trusted kiosk device" + (enforced ? " (kiosk token enforcement is ON)." : ".") + "</span></div></div>";
+
+            var rows = devices.map(function (d) {
+              var badge = d.active ? '<span class="badge badge-confirmed">Active</span>' : '<span class="badge badge-error">Revoked</span>';
+              var actionCell = d.active
+                ? '<button type="button" class="btn btn-danger" data-revoke-kiosk="' + esc(d.deviceCode) + '">Revoke</button>'
+                : '<span class="type-caption">' + esc(d.revokedReason || "Revoked") + "</span>";
+              return (
+                "<tr>" +
+                "<td><strong>" + esc(d.deviceCode) + "</strong></td>" +
+                '<td data-label="Device name">' + esc(d.deviceName) + "</td>" +
+                '<td data-label="Scope">' + esc(d.deviceScope) + "</td>" +
+                '<td data-label="Status">' + badge + "</td>" +
+                '<td data-label="Last seen" class="tabular-nums">' + esc(d.lastSeenAt ? window.HPG_UI.formatIstTimestamp(d.lastSeenAt) : "Never") + "</td>" +
+                '<td data-label="Action">' + actionCell + "</td>" +
+                "</tr>"
+              );
+            }).join("");
+
+            kioskSec.innerHTML =
+              '<div class="section-header">' +
+              '<h2 id="kiosk-devices-heading">Trusted kiosk devices</h2>' +
+              "<p>Only registered kiosk devices can submit attendance scans or fingerprint confirmations at the godown. Nobody can mark kiosk attendance from home.</p>" +
+              "</div>" +
+              statusAlert +
+              '<form id="kiosk-register-form" class="panel form-stack" style="margin-bottom:var(--space-4);" novalidate>' +
+              '<div class="field-row">' +
+              '<div class="field"><label class="field-label" for="kiosk-dev-name">Device name</label><input id="kiosk-dev-name" class="field-control" type="text" placeholder="e.g. Entrance Tablet or Godown Phone" required></div>' +
+              '<div class="field"><label class="field-label" for="kiosk-dev-scope">Allowed confirmations</label><select id="kiosk-dev-scope" class="field-control"><option value="both">Attendance + Godown</option><option value="attendance">Attendance kiosk only</option><option value="godown">Godown dispatch/return only</option></select></div>' +
+              "</div>" +
+              '<div><button type="submit" class="btn btn-primary">Trust this device</button></div>' +
+              '<div id="kiosk-token-out" class="alert alert-warning is-hidden" style="margin-top:var(--space-2);"><div class="alert-body"><span id="kiosk-token-text"></span></div></div>' +
+              "</form>" +
+              (devices.length === 0
+                ? '<div class="empty-state"><p>No trusted kiosk devices registered yet.</p></div>'
+                : '<div class="ledger-wrap"><table class="ledger ledger-responsive"><caption class="ledger-caption">Registered kiosks (' + devices.length + ")</caption>" +
+                  '<thead><tr><th scope="col">Code</th><th scope="col">Device name</th><th scope="col">Scope</th><th scope="col">Status</th><th scope="col">Last seen</th><th scope="col">Action</th></tr></thead>' +
+                  "<tbody>" + rows + "</tbody></table></div>");
+
+            var regForm = document.getElementById("kiosk-register-form");
+            if (regForm) {
+              regForm.addEventListener("submit", function (e) {
+                e.preventDefault();
+                var nameVal = document.getElementById("kiosk-dev-name").value.trim();
+                var scopeVal = document.getElementById("kiosk-dev-scope").value;
+                window.HPG_API.registerKioskDevice({ deviceName: nameVal, deviceScope: scopeVal, bindBrowser: true }).then(function (rRes) {
+                  if (!rRes.ok) {
+                    window.HPG_UI.showToast(rRes.error || "Could not register kiosk device.", true);
+                    return;
+                  }
+                  window.HPG_UI.showToast("Trusted kiosk registered and bound to this browser.", false);
+                  renderKiosks();
+                });
+              });
+            }
+
+            kioskSec.querySelectorAll("[data-revoke-kiosk]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var code = btn.getAttribute("data-revoke-kiosk");
+                window.HPG_UI.showConfirmDialog({
+                  title: "Revoke trusted kiosk " + code + "?",
+                  message: "This device will immediately lose access to attendance scans and fingerprint dispatch/return confirmations.",
+                  cancelLabel: "Keep active",
+                  confirmLabel: "Revoke device",
+                  isDanger: true,
+                  onConfirm: function () {
+                    window.HPG_API.revokeKioskDevice(code, "Revoked by admin").then(function (rvRes) {
+                      if (!rvRes.ok) {
+                        window.HPG_UI.showToast(rvRes.error || "Could not revoke device.", true);
+                        return;
+                      }
+                      window.HPG_UI.showToast("Revoked kiosk " + code + ".", false);
+                      renderKiosks();
+                    });
+                  }
+                });
+              });
+            });
+          });
+        }
+        renderKiosks();
       });
     })();
   </script>

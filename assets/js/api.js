@@ -365,6 +365,14 @@
           body: JSON.stringify({ username: identifier, password: password })
         }).then(function (res) {
           if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Sign in failed." };
+          if (res.data.requiresTwoFactor) {
+            return {
+              ok: true,
+              requiresTwoFactor: true,
+              challengeExpiresAt: res.data.challengeExpiresAt,
+              employee: res.data.user
+            };
+          }
           return { ok: true, employee: res.data.user };
         });
       }
@@ -2235,6 +2243,59 @@
       target.reviewNote = (payload && (payload.reviewNote || payload.comment)) || "";
       writeStorage(KEYS.tripRequests, list);
       return Promise.resolve({ ok: true, data: { request: target } });
+    },
+
+    verifyTwoFactor: function (payload) {
+      if (!isServerMode()) return Promise.resolve({ ok: false, error: "2FA is only active in server mode." });
+      return apiFetch("/api/auth/login/verify-2fa", {
+        method: "POST",
+        body: JSON.stringify(payload || {})
+      }).then(function (res) {
+        if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Verification failed." };
+        return { ok: true, employee: res.data.user };
+      });
+    },
+
+    getTotpStatus: function () {
+      if (!isServerMode()) return Promise.resolve({ ok: true, data: { enabled: false, recoveryCodesRemaining: 0 } });
+      return apiFetch("/api/auth/totp/status", { method: "GET" });
+    },
+
+    setupTotp: function () {
+      return apiFetch("/api/auth/totp/setup", { method: "POST", body: JSON.stringify({}) });
+    },
+
+    verifyTotpSetup: function (code) {
+      return apiFetch("/api/auth/totp/verify-setup", { method: "POST", body: JSON.stringify({ code: code }) });
+    },
+
+    regenerateRecoveryCodes: function (payload) {
+      return apiFetch("/api/auth/totp/regenerate-recovery", { method: "POST", body: JSON.stringify(payload || {}) });
+    },
+
+    disableTotp: function (payload) {
+      return apiFetch("/api/auth/totp/disable", { method: "POST", body: JSON.stringify(payload || {}) });
+    },
+
+    listKioskDevices: function () {
+      if (!isServerMode()) return Promise.resolve({ ok: true, data: { devices: [], enforced: false } });
+      return apiFetch("/api/kiosks", { method: "GET" });
+    },
+
+    getThisDeviceTrust: function () {
+      if (!isServerMode()) return Promise.resolve({ ok: true, data: { enforced: false, trusted: true } });
+      return apiFetch("/api/kiosks/this-device", { method: "GET" });
+    },
+
+    registerKioskDevice: function (payload) {
+      return apiFetch("/api/kiosks", { method: "POST", body: JSON.stringify(payload || {}) });
+    },
+
+    revokeKioskDevice: function (id, reason) {
+      return apiFetch("/api/kiosks/" + encodeURIComponent(id) + "/revoke", {
+        method: "POST",
+        body: JSON.stringify({ reason: reason || "" })
+      });
     },
 
     resetSampleData: function () {

@@ -205,7 +205,111 @@
             '<section class="section" aria-labelledby="profile-att-heading">' +
             '<h2 id="profile-att-heading" class="sr-only">Recent attendance</h2>' +
             attendanceHtml +
-            "</section>";
+            "</section>" +
+            (window.HPG_API.isServerMode() && role === "admin" && emp.role === "admin"
+              ? '<section id="admin-2fa-section" class="section" aria-labelledby="admin-2fa-heading"></section>'
+              : "");
+
+          var twoFaSec = document.getElementById("admin-2fa-section");
+          function loadTotpPanel() {
+            if (!twoFaSec) return;
+            window.HPG_API.getTotpStatus().then(function (stRes) {
+              if (!stRes.ok) return;
+              var st = stRes.data || {};
+              var statusBadge = st.enabled
+                ? '<span class="badge badge-confirmed">' + window.HPG_UI.ICONS.check + "Enabled</span>"
+                : '<span class="badge badge-pending">Not enabled</span>';
+              twoFaSec.innerHTML =
+                '<div class="section-header"><h2 id="admin-2fa-heading">Admin two-step verification (TOTP)</h2><p>Protects the owner account when accessed from the internet. Idle timeout: ' + Number(st.idleTimeoutMinutes || 30) + ' minutes.</p></div>' +
+                '<div class="panel stack-4" style="max-width:40rem;">' +
+                '<div class="cluster" style="justify-content:space-between;"><strong>Status:</strong> ' + statusBadge + "</div>" +
+                (st.enabled
+                  ? '<p class="type-table muted">Remaining single-use recovery codes: <strong>' + Number(st.recoveryCodesRemaining || 0) + '</strong></p>' +
+                    '<div id="totp-recovery-box" class="alert alert-warning is-hidden"><div class="alert-body"><span id="totp-recovery-list"></span></div></div>' +
+                    '<form id="totp-manage-form" class="form-stack" novalidate>' +
+                    '<div class="field-row">' +
+                    '<div class="field"><label class="field-label" for="totp-mgr-pwd">Current password</label><input id="totp-mgr-pwd" class="field-control" type="password" required></div>' +
+                    '<div class="field"><label class="field-label" for="totp-mgr-code">6-digit code or recovery code</label><input id="totp-mgr-code" class="field-control" type="text" required></div>' +
+                    "</div>" +
+                    '<div class="cluster">' +
+                    '<button type="button" id="totp-regen-btn" class="btn btn-secondary">Regenerate recovery codes</button>' +
+                    '<button type="button" id="totp-disable-btn" class="btn btn-danger">Disable 2FA</button>' +
+                    "</div>" +
+                    "</form>"
+                  : '<div><button type="button" id="totp-start-btn" class="btn btn-primary">Set up authenticator app (TOTP)</button></div>' +
+                    '<div id="totp-setup-box" class="stack-3 is-hidden">' +
+                    '<p class="type-table">Add this key in your authenticator app (Google Authenticator, 2FAS, Aegis):</p>' +
+                    '<div class="panel panel-tint"><strong id="totp-secret-val" class="tabular-nums"></strong><div id="totp-uri-val" class="type-caption" style="word-break:break-all;margin-top:var(--space-1);"></div></div>' +
+                    '<div class="field" style="max-width:16rem;"><label class="field-label" for="totp-verify-code">Enter 6-digit code to activate</label><input id="totp-verify-code" class="field-control tabular-nums" type="text" inputmode="numeric" placeholder="123456"></div>' +
+                    '<div><button type="button" id="totp-confirm-btn" class="btn btn-primary">Verify &amp; enable 2FA</button></div>' +
+                    '<div id="totp-first-recovery" class="alert alert-warning is-hidden"><div class="alert-body"><span id="totp-first-recovery-txt"></span></div></div>' +
+                    "</div>") +
+                "</div>";
+
+              var startBtn = document.getElementById("totp-start-btn");
+              if (startBtn) {
+                startBtn.addEventListener("click", function () {
+                  window.HPG_API.setupTotp().then(function (sRes) {
+                    if (!sRes.ok) { window.HPG_UI.showToast(sRes.error || "Could not start 2FA setup.", true); return; }
+                    document.getElementById("totp-secret-val").textContent = sRes.data.secret;
+                    document.getElementById("totp-uri-val").textContent = sRes.data.otpauthUri;
+                    document.getElementById("totp-setup-box").classList.remove("is-hidden");
+                  });
+                });
+              }
+
+              var confirmBtn = document.getElementById("totp-confirm-btn");
+              if (confirmBtn) {
+                confirmBtn.addEventListener("click", function () {
+                  var code = document.getElementById("totp-verify-code").value.trim();
+                  window.HPG_API.verifyTotpSetup(code).then(function (vRes) {
+                    if (!vRes.ok) { window.HPG_UI.showToast(vRes.error || "Verification failed.", true); return; }
+                    window.HPG_UI.showToast("Admin 2FA enabled. Save your recovery codes now.", false);
+                    var firstRec = document.getElementById("totp-first-recovery");
+                    var firstTxt = document.getElementById("totp-first-recovery-txt");
+                    if (firstRec && firstTxt) {
+                      firstTxt.textContent = "Save these single-use recovery codes in a safe offline place: " + (vRes.data.recoveryCodes || []).join(", ");
+                      firstRec.classList.remove("is-hidden");
+                    } else {
+                      loadTotpPanel();
+                    }
+                  });
+                });
+              }
+
+              var regenBtn = document.getElementById("totp-regen-btn");
+              if (regenBtn) {
+                regenBtn.addEventListener("click", function () {
+                  var pwd = document.getElementById("totp-mgr-pwd").value;
+                  var code = document.getElementById("totp-mgr-code").value.trim();
+                  window.HPG_API.regenerateRecoveryCodes({ password: pwd, code: code }).then(function (rRes) {
+                    if (!rRes.ok) { window.HPG_UI.showToast(rRes.error || "Could not regenerate codes.", true); return; }
+                    var box = document.getElementById("totp-recovery-box");
+                    var txt = document.getElementById("totp-recovery-list");
+                    txt.textContent = "New single-use recovery codes (save now): " + (rRes.data.recoveryCodes || []).join(", ");
+                    box.classList.remove("is-hidden");
+                  });
+                });
+              }
+
+              var disBtn = document.getElementById("totp-disable-btn");
+              if (disBtn) {
+                disBtn.addEventListener("click", function () {
+                  var pwd = document.getElementById("totp-mgr-pwd").value;
+                  var rawCode = document.getElementById("totp-mgr-code").value.trim();
+                  var payload = { password: pwd };
+                  if (/^\d{6}$/.test(rawCode)) payload.code = rawCode;
+                  else payload.recoveryCode = rawCode;
+                  window.HPG_API.disableTotp(payload).then(function (dRes) {
+                    if (!dRes.ok) { window.HPG_UI.showToast(dRes.error || "Could not disable 2FA.", true); return; }
+                    window.HPG_UI.showToast("Admin 2FA disabled.", false);
+                    loadTotpPanel();
+                  });
+                });
+              }
+            });
+          }
+          loadTotpPanel();
         });
       });
     })();

@@ -86,6 +86,22 @@
             <button id="login-submit-btn" type="submit" class="btn btn-primary btn-full">Sign in</button>
           </div>
         </form>
+
+        <form id="login-2fa-form" class="form-stack is-hidden" novalidate>
+          <p class="type-table muted" id="login-2fa-prompt">Enter the 6-digit code from your authenticator app, or use a saved recovery code.</p>
+          <div class="field">
+            <label class="field-label" for="login-2fa-code">6-digit authenticator code</label>
+            <input id="login-2fa-code" class="field-control tabular-nums" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+          </div>
+          <div class="field">
+            <label class="field-label" for="login-2fa-recovery">Or single-use recovery code <span class="field-optional">(optional)</span></label>
+            <input id="login-2fa-recovery" class="field-control" type="text" placeholder="XXXX-XXXX-XXXX">
+          </div>
+          <div class="cluster">
+            <button id="login-2fa-btn" type="submit" class="btn btn-primary">Verify and sign in</button>
+            <button id="login-2fa-back" type="button" class="btn btn-secondary">Back</button>
+          </div>
+        </form>
       </section>
 
       <section id="sample-accounts-section" class="panel proto-only stack-3 is-hidden" aria-labelledby="sample-accounts-heading">
@@ -195,6 +211,12 @@
 
       var form = document.getElementById("login-form");
       var submitBtn = document.getElementById("login-submit-btn");
+      var twoFaForm = document.getElementById("login-2fa-form");
+      var twoFaBtn = document.getElementById("login-2fa-btn");
+      var twoFaBackBtn = document.getElementById("login-2fa-back");
+      var twoFaCodeInput = document.getElementById("login-2fa-code");
+      var twoFaRecInput = document.getElementById("login-2fa-recovery");
+
       form.addEventListener("submit", function (event) {
         event.preventDefault();
         errorBox.classList.add("is-hidden");
@@ -207,6 +229,13 @@
               showError(result.error);
               return;
             }
+            if (result.requiresTwoFactor) {
+              form.classList.add("is-hidden");
+              twoFaForm.classList.remove("is-hidden");
+              document.getElementById("login-subtitle").textContent = "Step 2: Two-step verification required for Admin.";
+              twoFaCodeInput.focus();
+              return;
+            }
             window.location.href = "dashboard.html";
           })
           .catch(function () {
@@ -214,6 +243,39 @@
             showError("Could not reach the server. Check your connection and try again.");
           });
       });
+
+      if (twoFaBackBtn) {
+        twoFaBackBtn.addEventListener("click", function () {
+          twoFaForm.classList.add("is-hidden");
+          form.classList.remove("is-hidden");
+          document.getElementById("login-subtitle").textContent = "Enter your username and password.";
+          errorBox.classList.add("is-hidden");
+        });
+      }
+
+      if (twoFaForm) {
+        twoFaForm.addEventListener("submit", function (event) {
+          event.preventDefault();
+          errorBox.classList.add("is-hidden");
+          twoFaBtn.disabled = true;
+          window.HPG_API.verifyTwoFactor({
+            code: twoFaCodeInput.value.trim(),
+            recoveryCode: twoFaRecInput.value.trim()
+          })
+            .then(function (result) {
+              twoFaBtn.disabled = false;
+              if (!result.ok) {
+                showError(result.error || "Verification failed.");
+                return;
+              }
+              window.location.href = "dashboard.html";
+            })
+            .catch(function () {
+              twoFaBtn.disabled = false;
+              showError("Could not reach the server. Check your connection and try again.");
+            });
+        });
+      }
     })();
   </script>
 </body>
