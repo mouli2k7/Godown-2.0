@@ -1,0 +1,24 @@
+[Unit]
+Description=HP Gas Dealership Operations Management System
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=hpg
+Group=hpg
+WorkingDirectory=/opt/hp-gas-ops/current
+EnvironmentFile=/etc/hp-gas-ops/.env
+ExecStart=/usr/bin/node /opt/hp-gas-ops/current/backend/src/server.js
+Restart=always
+RestartSec=5
+
+# Systemd sandboxing (non-root execution)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/hp-gas-ops
+
+[Install]
+WantedBy=multi-user.target

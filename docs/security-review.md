@@ -29,5 +29,17 @@
 ## Remaining Environment / Post-7a Items
 
 1. **Real fingerprint scanner template handling:** When a physical scanner SDK is chosen later (`SCANNER_MODE=device`), verify whether vendor matching happens on-device/in-helper or via encrypted stored template bytes so raw fingerprint images are still never accepted or stored.
-2. **Hosting TLS termination:** HTTPS certificate setup and firewall rules remain open until a hosting provider or local-server hardware setup is selected.
-3. **Restricted app DB role in production:** Ensure production `.env` `DATABASE_URL` uses the restricted `hpg_app_user` credentials (`npm run db:app-user`) rather than a PostgreSQL superuser, keeping superuser credentials only for migrations and backups.
+2. **Hosting TLS termination:** Covered in Phase 7b setup via [docs/deployment-vps.md](deployment-vps.md) (Caddy or nginx + Let's Encrypt); provider selection remains open until deployment.
+3. **Restricted app DB role in production:** Ensure production `.env` `DATABASE_URL` uses the restricted `hpg_app_user` credentials (`npm run db:app-user`) rather than a PostgreSQL superuser, keeping `hpg_migrator` only for migrations and backups.
+
+---
+
+## Phase 7b VPS & Remote-Access Controls
+
+| Control | Status | Details |
+|---|---|---|
+| Admin two-step verification (TOTP) | Implemented | RFC 6238 SHA-1 TOTP (`backend/src/utils/totp.js`, 30s step, ±1 step window, anti-replay `totp_last_used_step`), TOTP secrets encrypted at rest with AES-256-GCM (`enc-v1:...`). |
+| Recovery codes | Implemented | 8 single-use codes (`XXXX-XXXX-XXXX`), HMAC-SHA256 hashed in `totp_recovery_codes`, atomically marked `used_at` on use, regenerable by Admin with password + TOTP code. |
+| 2FA brute-force lockout & Admin timeout | Implemented | 5 consecutive failed 2FA attempts lock the admin account for 15 minutes (`HTTP 423`, logged as `admin_2fa_lockout`). Admin sessions enforce 30-minute inactivity timeout (`last_activity_at` + `max_idle_minutes`) and 4-hour max lifetime. |
+| Trusted kiosk device boundary | Implemented | `trusted_kiosk_devices` table stores HMAC-SHA256 hashed device tokens. `POST /api/attendance/scan`, `POST /api/trips/:id/confirm-dispatch`, and `POST /api/trips/:id/confirm-return` require an active scoped kiosk token (`httpOnly` `hpg_kiosk` cookie or `X-Kiosk-Token`) when `NODE_ENV=production` or `REQUIRE_TRUSTED_KIOSK=true`. Registration and revocation write to `audit_log`. |
+| VPS network & host isolation | Documented & Scripted | Ubuntu LTS setup (`docs/deployment-vps.md`, `deploy/vps/`): SSH keys only (no root/password login), UFW `22/80/443`, `fail2ban`, `unattended-upgrades`, localhost-only PostgreSQL, non-root `systemd` unit, `.env` mode `0600`. |

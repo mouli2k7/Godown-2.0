@@ -1,0 +1,36 @@
+# Alternative nginx + Let's Encrypt (Certbot) configuration for HP Gas Dealership Operations
+# Replace ops.yourdealership.example with your real domain, then run:
+#   sudo certbot --nginx -d ops.yourdealership.example
+# Set TRUST_PROXY=1 in /etc/hp-gas-ops/.env when using this reverse proxy.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ops.yourdealership.example;
+
+    # Redirect all HTTP traffic to HTTPS (Certbot will also manage TLS blocks)
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ops.yourdealership.example;
+
+    # Managed by Certbot:
+    # ssl_certificate /etc/letsencrypt/live/ops.yourdealership.example/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/ops.yourdealership.example/privkey.pem;
+    # include /etc/letsencrypt/options-ssl-nginx.conf;
+    # ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    client_max_body_size 1m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

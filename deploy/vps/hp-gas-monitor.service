@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily HP Gas Health, Backup Freshness (<26h), and Disk Monitor
+After=hp-gas-ops.service
+
+[Service]
+Type=oneshot
+User=hpg
+Group=hpg
+EnvironmentFile=/etc/hp-gas-ops/.env
+ExecStart=/opt/hp-gas-ops/current/deploy/vps/health-monitor.sh

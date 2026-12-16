@@ -1,0 +1,13 @@
+# Example Caddy configuration for HP Gas Dealership Operations
+# Replace ops.yourdealership.example with your real domain pointing to your VPS IP.
+# Caddy automatically obtains and renews Let's Encrypt TLS certificates
+# and redirects all HTTP (port 80) traffic to HTTPS (port 443).
+# Set TRUST_PROXY=1 in /etc/hp-gas-ops/.env when using this reverse proxy.
+
+ops.yourdealership.example {
+	encode zstd gzip
+
+	reverse_proxy 127.0.0.1:3000 {
+		header_up X-Real-IP {remote_host}
+	}
+}

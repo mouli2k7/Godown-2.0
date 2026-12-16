@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Encrypted PostgreSQL Backup and Off-server Sync (HP Gas Ops)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=hpg
+Group=hpg
+WorkingDirectory=/opt/hp-gas-ops/current
+EnvironmentFile=/etc/hp-gas-ops/.env
+ExecStart=/usr/bin/env bash -c 'cd /opt/hp-gas-ops/current && /usr/bin/npm run backup && /opt/hp-gas-ops/current/deploy/vps/backup-offsite.sh'

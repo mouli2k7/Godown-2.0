@@ -123,3 +123,16 @@
 | `GET /api/planning/open-incoming` (minimal read-only open list: code, expected date, qty) | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
 | `POST /api/planning/orders`, `POST /api/planning/orders/:id/status`, `POST /api/planning/settings` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
 | `POST /api/planning/incoming`, `POST /api/planning/incoming/:id/confirm`, `/cancel`, `/receive` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+
+---
+
+## 9. Phase 7b Trusted Kiosk Devices & Admin 2FA Enforcement (VPS / Production)
+
+| Route / Feature | Admin | Office Staff | Godown Staff | Godown Manager *(Proposed)* | Delivery Staff | Driver | Unauthenticated |
+|---|---|---|---|---|---|---|---|
+| `GET /api/kiosks`, `POST /api/kiosks`, `POST /api/kiosks/:id/revoke` (register / revoke kiosk devices) | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `GET /api/kiosks/this-device` (check whether current browser has a trusted kiosk cookie) | Yes | Yes | Yes | Yes | `403` | `403` | `401` |
+| `POST /api/attendance/scan` (with `NODE_ENV=production` or `REQUIRE_TRUSTED_KIOSK=true`) | Requires trusted kiosk (`attendance`/`both`) | Requires trusted kiosk (`attendance`/`both`) | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/trips/:id/confirm-dispatch`, `POST /api/trips/:id/confirm-return` (with `NODE_ENV=production` or `REQUIRE_TRUSTED_KIOSK=true`) | Requires trusted kiosk (`godown`/`both`) | `403` | Requires trusted kiosk (`godown`/`both`) | Requires trusted kiosk (`godown`/`both`) | `403` | `403` | `401` |
+| `GET /api/auth/totp/status`, `POST /api/auth/totp/setup`, `verify-setup`, `regenerate-recovery`, `disable` | Yes | `403` | `403` | `403` | `403` | `403` | `401` |
+| `POST /api/auth/login/verify-2fa` (2nd step when TOTP is enabled on Admin account) | Valid MFA challenge cookie | N/A | N/A | N/A | N/A | N/A | `401` |
