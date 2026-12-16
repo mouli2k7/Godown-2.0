@@ -1,5 +1,24 @@
 const { insertAuditLog } = require("./auditService");
-const { getIstDateString, formatDateOnly } = require("../utils/dateIst");
+const { getIstDateString, formatDateOnly, getIstDayUtcBounds } = require("../utils/dateIst");
+
+function isUnsupportedMockSqlError(err) {
+  return /(unsupported query|unhandled.*sql)/i.test(String(err && err.message));
+}
+
+function finalizeBalances(row) {
+  const balances = createEmptyBalances();
+  for (const cat of CATEGORIES) {
+    balances[cat] = Number(row[cat] || 0);
+  }
+  balances.totalTracked =
+    balances.full +
+    balances.empty +
+    balances.damaged +
+    balances.missing_disputed +
+    balances.at_filling_plant +
+    balances.with_agents;
+  return balances;
+}
 
 const CATEGORIES = [
   "full",
@@ -165,6 +184,25 @@ function deriveCylinderStatus(fromCategory, toCategory) {
 }
 
 async function computeBalances(client) {
+  try {
+    const res = await client.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN to_category = 'full' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category = 'full' THEN quantity ELSE 0 END), 0)::int AS full,
+         COALESCE(SUM(CASE WHEN to_category = 'empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category = 'empty' THEN quantity ELSE 0 END), 0)::int AS empty,
+         COALESCE(SUM(CASE WHEN to_category = 'damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category = 'damaged' THEN quantity ELSE 0 END), 0)::int AS damaged,
+         COALESCE(SUM(CASE WHEN to_category = 'missing_disputed' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category = 'missing_disputed' THEN quantity ELSE 0 END), 0)::int AS missing_disputed,
+         COALESCE(SUM(CASE WHEN to_category = 'at_filling_plant' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category = 'at_filling_plant' THEN quantity ELSE 0 END), 0)::int AS at_filling_plant,
+         COALESCE(SUM(CASE WHEN to_category = 'with_agents' THEN quantity ELSE 0 END) - SUM(CASE WHEN from_category = 'with_agents' THEN quantity ELSE 0 END), 0)::int AS with_agents
+       FROM stock_ledger_entries
+       WHERE confirmation_status = 'confirmed'`
+    );
+    if (res.rows.length === 1 && Object.prototype.hasOwnProperty.call(res.rows[0], "full")) {
+      return finalizeBalances(res.rows[0]);
+    }
+  } catch (err) {
+    if (!isUnsupportedMockSqlError(err)) throw err;
+  }
+
   const res = await client.query(
     `SELECT from_category, to_category, quantity
      FROM stock_ledger_entries
@@ -182,25 +220,11 @@ async function computeBalances(client) {
     }
   }
 
-  balances.totalTracked =
-    balances.full +
-    balances.empty +
-    balances.damaged +
-    balances.missing_disputed +
-    balances.at_filling_plant +
-    balances.with_agents;
-
-  return balances;
+  return finalizeBalances(balances);
 }
 
 async function computeTodaySummary(client, dateStr) {
-  const targetDate = dateStr || getIstDateString();
-  const res = await client.query(
-    `SELECT movement_type, quantity, occurred_at
-     FROM stock_ledger_entries
-     WHERE confirmation_status = 'confirmed'`
-  );
-
+  const { dateStr: targetDate, startIso, endIso } = getIstDayUtcBounds(dateStr);
   const summary = {
     date: targetDate,
     movementsCount: 0,
@@ -212,6 +236,49 @@ async function computeTodaySummary(client, dateStr) {
     damagedMarked: 0,
     missingMarked: 0
   };
+
+  try {
+    const res = await client.query(
+      `SELECT movement_type, COUNT(*)::int AS cnt, COALESCE(SUM(quantity), 0)::int AS qty
+       FROM stock_ledger_entries
+       WHERE confirmation_status = 'confirmed'
+         AND occurred_at >= $1
+         AND occurred_at < $2
+       GROUP BY movement_type`,
+      [startIso, endIso]
+    );
+    if (res.rows.length === 0 || Object.prototype.hasOwnProperty.call(res.rows[0], "cnt")) {
+      for (const row of res.rows) {
+        const cnt = Number(row.cnt || 0);
+        const qty = Number(row.qty || 0);
+        summary.movementsCount += cnt;
+        if (row.movement_type === "plant_full_receipt" || row.movement_type === "plant_refill_return") {
+          summary.plantFullReceived += qty;
+        } else if (row.movement_type === "plant_empty_out") {
+          summary.sentToPlant += qty;
+        } else if (row.movement_type === "dispatch_out") {
+          summary.dispatched += qty;
+        } else if (row.movement_type === "return_full_undelivered") {
+          summary.returnedUndelivered += qty;
+        } else if (row.movement_type === "return_empty") {
+          summary.emptiesReturned += qty;
+        } else if (row.movement_type === "damaged_marked") {
+          summary.damagedMarked += qty;
+        } else if (row.movement_type === "missing_disputed") {
+          summary.missingMarked += qty;
+        }
+      }
+      return summary;
+    }
+  } catch (err) {
+    if (!isUnsupportedMockSqlError(err)) throw err;
+  }
+
+  const res = await client.query(
+    `SELECT movement_type, quantity, occurred_at
+     FROM stock_ledger_entries
+     WHERE confirmation_status = 'confirmed'`
+  );
 
   for (const row of res.rows) {
     if (getIstDateString(row.occurred_at) !== targetDate) continue;
@@ -238,9 +305,79 @@ async function computeTodaySummary(client, dateStr) {
 }
 
 async function computeStockRollover(client, dateStr) {
-  const targetDate = dateStr || getIstDateString();
+  const { dateStr: targetDate, startIso, endIso } = getIstDayUtcBounds(dateStr);
   const prevMs = Date.parse(`${targetDate}T12:00:00Z`) - 24 * 60 * 60 * 1000;
   const previousDate = new Date(prevMs).toISOString().slice(0, 10);
+
+  try {
+    const res = await client.query(
+      `WITH eff AS (
+         SELECT e.movement_type, e.from_category, e.to_category, e.quantity,
+                COALESCE(orig.occurred_at, e.occurred_at) AS eff_ts
+         FROM stock_ledger_entries e
+         LEFT JOIN stock_ledger_entries orig
+           ON orig.id = e.reverses_entry_id AND orig.confirmation_status = 'confirmed'
+         WHERE e.confirmation_status = 'confirmed'
+       ),
+       prior AS (
+         SELECT EXISTS(SELECT 1 FROM eff WHERE eff_ts < $1::timestamptz) AS has_prior
+       )
+       SELECT
+         COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='full' THEN quantity ELSE 0 END), 0)::int AS closing_full,
+         COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='empty' THEN quantity ELSE 0 END), 0)::int AS closing_empty,
+         COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS closing_damaged,
+         COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='missing_disputed' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='missing_disputed' THEN quantity ELSE 0 END), 0)::int AS closing_missing_disputed,
+         COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='at_filling_plant' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='at_filling_plant' THEN quantity ELSE 0 END), 0)::int AS closing_at_filling_plant,
+         COALESCE(SUM(CASE WHEN eff_ts < $2::timestamptz AND to_category='with_agents' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts < $2::timestamptz AND from_category='with_agents' THEN quantity ELSE 0 END), 0)::int AS closing_with_agents,
+         COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='full' THEN quantity ELSE 0 END), 0)::int AS opening_full,
+         COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='empty' THEN quantity ELSE 0 END), 0)::int AS opening_empty,
+         COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS opening_damaged,
+         COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='missing_disputed' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='missing_disputed' THEN quantity ELSE 0 END), 0)::int AS opening_missing_disputed,
+         COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='at_filling_plant' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='at_filling_plant' THEN quantity ELSE 0 END), 0)::int AS opening_at_filling_plant,
+         COALESCE(SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND to_category='with_agents' THEN quantity ELSE 0 END) - SUM(CASE WHEN (eff_ts < $1::timestamptz OR (NOT prior.has_prior AND eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type='opening_stock')) AND from_category='with_agents' THEN quantity ELSE 0 END), 0)::int AS opening_with_agents,
+         COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='full' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='full' THEN quantity ELSE 0 END), 0)::int AS rec_full,
+         COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='empty' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='empty' THEN quantity ELSE 0 END), 0)::int AS rec_empty,
+         COALESCE(SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND to_category='damaged' THEN quantity ELSE 0 END) - SUM(CASE WHEN eff_ts >= $1::timestamptz AND eff_ts < $2::timestamptz AND movement_type IN ('plant_full_receipt','plant_refill_return','opening_stock') AND NOT (NOT prior.has_prior AND movement_type='opening_stock') AND from_category='damaged' THEN quantity ELSE 0 END), 0)::int AS rec_damaged
+       FROM eff CROSS JOIN prior`,
+      [startIso, endIso]
+    );
+    const r = res.rows[0];
+    if (r && Object.prototype.hasOwnProperty.call(r, "closing_full")) {
+      const opening = finalizeBalances({
+        full: r.opening_full,
+        empty: r.opening_empty,
+        damaged: r.opening_damaged,
+        missing_disputed: r.opening_missing_disputed,
+        at_filling_plant: r.opening_at_filling_plant,
+        with_agents: r.opening_with_agents
+      });
+      const closing = finalizeBalances({
+        full: r.closing_full,
+        empty: r.closing_empty,
+        damaged: r.closing_damaged,
+        missing_disputed: r.closing_missing_disputed,
+        at_filling_plant: r.closing_at_filling_plant,
+        with_agents: r.closing_with_agents
+      });
+      return {
+        currentDateIst: targetDate,
+        previousDateIst: previousDate,
+        rolloverTimeIst: "00:00 IST",
+        opening,
+        receivedAfterMidnight: {
+          full: Number(r.rec_full || 0),
+          empty: Number(r.rec_empty || 0),
+          damaged: Number(r.rec_damaged || 0)
+        },
+        closing
+      };
+    }
+  } catch (err) {
+    if (/(does not exist)/i.test(String(err && err.message))) {
+      return null;
+    }
+    if (!isUnsupportedMockSqlError(err)) throw err;
+  }
 
   let rows;
   try {
@@ -313,23 +450,78 @@ async function computeStockRollover(client, dateStr) {
     }
   }
 
-  opening.totalTracked =
-    opening.full + opening.empty + opening.damaged + opening.missing_disputed + opening.at_filling_plant + opening.with_agents;
-  closing.totalTracked =
-    closing.full + closing.empty + closing.damaged + closing.missing_disputed + closing.at_filling_plant + closing.with_agents;
-
   return {
     currentDateIst: targetDate,
     previousDateIst: previousDate,
     rolloverTimeIst: "00:00 IST",
-    opening,
+    opening: finalizeBalances(opening),
     receivedAfterMidnight,
-    closing
+    closing: finalizeBalances(closing)
   };
 }
 
 async function computeAgentBreakdown(client, dateStr) {
-  const targetDate = dateStr || getIstDateString();
+  const { dateStr: targetDate, startIso, endIso } = getIstDayUtcBounds(dateStr);
+
+  try {
+    const aggRes = await client.query(
+      `SELECT
+         e.related_employee_id AS employee_id,
+         u.employee_code,
+         u.name AS employee_name,
+         COALESCE(SUM(CASE WHEN e.movement_type = 'dispatch_out' THEN (CASE WHEN e.entry_kind = 'reversal' THEN -e.quantity ELSE e.quantity END) ELSE 0 END), 0)::int AS dispatched,
+         COALESCE(SUM(CASE WHEN e.movement_type = 'return_full_undelivered' THEN (CASE WHEN e.entry_kind = 'reversal' THEN -e.quantity ELSE e.quantity END) ELSE 0 END), 0)::int AS returned_undelivered,
+         COALESCE(SUM(CASE WHEN e.movement_type = 'return_empty' THEN (CASE WHEN e.entry_kind = 'reversal' THEN -e.quantity ELSE e.quantity END) ELSE 0 END), 0)::int AS empties_returned
+       FROM stock_ledger_entries e
+       LEFT JOIN stock_ledger_entries orig
+         ON orig.id = e.reverses_entry_id AND orig.confirmation_status = 'confirmed'
+       LEFT JOIN users u ON u.id = e.related_employee_id
+       WHERE e.confirmation_status = 'confirmed'
+         AND e.related_employee_id IS NOT NULL
+         AND e.movement_type IN ('dispatch_out', 'return_full_undelivered', 'return_empty')
+         AND COALESCE(orig.occurred_at, e.occurred_at) >= $1
+         AND COALESCE(orig.occurred_at, e.occurred_at) < $2
+       GROUP BY e.related_employee_id, u.employee_code, u.name`,
+      [startIso, endIso]
+    );
+    if (aggRes.rows.length === 0 || Object.prototype.hasOwnProperty.call(aggRes.rows[0], "dispatched")) {
+      const agents = [];
+      const totals = {
+        dispatched: 0,
+        returnedUndelivered: 0,
+        delivered: 0,
+        emptiesReturned: 0,
+        openDifference: 0
+      };
+      for (const r of aggRes.rows) {
+        const empId = Number(r.employee_id);
+        const dispatched = Number(r.dispatched || 0);
+        const returnedUndelivered = Number(r.returned_undelivered || 0);
+        const emptiesReturned = Number(r.empties_returned || 0);
+        const delivered = dispatched - returnedUndelivered;
+        const openDifference = delivered - emptiesReturned;
+        agents.push({
+          employeeId: empId,
+          employeeCode: r.employee_code || `EMP-${empId}`,
+          employeeName: r.employee_name || `Employee #${empId}`,
+          dispatched,
+          returnedUndelivered,
+          delivered,
+          emptiesReturned,
+          openDifference
+        });
+        totals.dispatched += dispatched;
+        totals.returnedUndelivered += returnedUndelivered;
+        totals.delivered += delivered;
+        totals.emptiesReturned += emptiesReturned;
+        totals.openDifference += openDifference;
+      }
+      agents.sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+      return { date: targetDate, agents, totals };
+    }
+  } catch (err) {
+    if (!isUnsupportedMockSqlError(err)) throw err;
+  }
   const [ledgerRes, usersRes] = await Promise.all([
     client.query(
       `SELECT id, movement_type, quantity, occurred_at, related_employee_id, entry_kind, reverses_entry_id
