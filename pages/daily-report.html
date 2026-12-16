@@ -193,7 +193,7 @@
               '<caption class="ledger-caption">Daily stock equation (Full &amp; Empty)</caption>' +
               '<thead><tr><th scope="col">Line item</th><th scope="col" class="num">Full cylinders</th><th scope="col" class="num">Empty cylinders</th></tr></thead>' +
               "<tbody>" +
-              '<tr><td><strong>Opening stock (start of day)</strong>' + (op.includesGoLiveOpeningOnDay ? '<div class="type-caption">Includes go-live opening stock entry on this date</div>' : "") + '</td><td data-label="Full" class="num tabular-nums">' + Number(op.full) + '</td><td data-label="Empty" class="num tabular-nums">' + Number(op.empty) + "</td></tr>" +
+              '<tr><td><strong>Opening stock (previous night closing, 12:00 AM IST)</strong>' + (op.includesGoLiveOpeningOnDay ? '<div class="type-caption">Includes go-live opening stock entry on this date</div>' : "") + '</td><td data-label="Full" class="num tabular-nums">' + Number(op.full) + '</td><td data-label="Empty" class="num tabular-nums">' + Number(op.empty) + "</td></tr>" +
               '<tr><td>+ Full received from filling plant</td><td data-label="Full" class="num tabular-nums">+' + Number(ops.fullReceivedFromPlant) + '</td><td data-label="Empty" class="num tabular-nums">—</td></tr>' +
               '<tr><td>- Dispatched on trips (out with agents)</td><td data-label="Full" class="num tabular-nums">-' + Number(ops.fullDispatched) + '</td><td data-label="Empty" class="num tabular-nums">—</td></tr>' +
               '<tr><td>+ Full returned undelivered</td><td data-label="Full" class="num tabular-nums">+' + Number(ops.fullReturnedUndelivered) + '</td><td data-label="Empty" class="num tabular-nums">—</td></tr>' +

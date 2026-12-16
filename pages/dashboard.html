@@ -408,11 +408,22 @@
               );
             }).join("");
 
+            var rolloverSubtitle =
+              stats.openingFull !== undefined
+                ? " · Opening (prev. night): " +
+                  Number(stats.openingFull || 0) +
+                  " Full / " +
+                  Number(stats.openingEmpty || 0) +
+                  " Empty · Added after 12:00 AM: +" +
+                  Number(stats.receivedAfterMidnightFull || 0) +
+                  " Full"
+                : "";
+
             root.innerHTML =
               '<div class="page-header">' +
               "<div>" +
               "<h1>Daily overview</h1>" +
-              '<p class="page-subtitle">' + esc(window.HPG_UI.formatTodayIst()) + "</p>" +
+              '<p class="page-subtitle">' + esc(window.HPG_UI.formatTodayIst() + rolloverSubtitle) + "</p>" +
               "</div>" +
               '<div class="page-actions">' + headerActions + "</div>" +
               "</div>" +

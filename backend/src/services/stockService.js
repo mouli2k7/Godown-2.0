@@ -237,6 +237,97 @@ async function computeTodaySummary(client, dateStr) {
   return summary;
 }
 
+async function computeStockRollover(client, dateStr) {
+  const targetDate = dateStr || getIstDateString();
+  const prevMs = Date.parse(`${targetDate}T12:00:00Z`) - 24 * 60 * 60 * 1000;
+  const previousDate = new Date(prevMs).toISOString().slice(0, 10);
+
+  let rows;
+  try {
+    const res = await client.query(
+      `SELECT id, movement_type, from_category, to_category, quantity, occurred_at, entry_kind, reverses_entry_id
+       FROM stock_ledger_entries
+       WHERE confirmation_status = 'confirmed'
+       ORDER BY occurred_at ASC, id ASC`
+    );
+    rows = res.rows;
+  } catch (err) {
+    if (/(unsupported query|unhandled.*sql|does not exist)/i.test(String(err && err.message))) {
+      return null;
+    }
+    throw err;
+  }
+
+  const entryDateById = new Map();
+  for (const r of rows) {
+    entryDateById.set(Number(r.id), getIstDateString(r.occurred_at));
+  }
+
+  const opening = createEmptyBalances();
+  const closing = createEmptyBalances();
+  const receivedAfterMidnight = { full: 0, empty: 0, damaged: 0 };
+
+  let hasPriorDayActivity = false;
+  for (const r of rows) {
+    const d =
+      r.reverses_entry_id && entryDateById.has(Number(r.reverses_entry_id))
+        ? entryDateById.get(Number(r.reverses_entry_id))
+        : getIstDateString(r.occurred_at);
+    if (d < targetDate) {
+      hasPriorDayActivity = true;
+      break;
+    }
+  }
+
+  for (const r of rows) {
+    const effDate =
+      r.reverses_entry_id && entryDateById.has(Number(r.reverses_entry_id))
+        ? entryDateById.get(Number(r.reverses_entry_id))
+        : getIstDateString(r.occurred_at);
+    const qty = Number(r.quantity || 0);
+    const applyTo = (b) => {
+      if (r.from_category && Object.prototype.hasOwnProperty.call(b, r.from_category)) b[r.from_category] -= qty;
+      if (r.to_category && Object.prototype.hasOwnProperty.call(b, r.to_category)) b[r.to_category] += qty;
+    };
+
+    if (effDate <= targetDate) {
+      applyTo(closing);
+    }
+
+    const isInitialGoLiveToday = !hasPriorDayActivity && effDate === targetDate && r.movement_type === "opening_stock";
+    if (effDate < targetDate || isInitialGoLiveToday) {
+      applyTo(opening);
+    } else if (effDate === targetDate) {
+      if (
+        r.movement_type === "plant_full_receipt" ||
+        r.movement_type === "plant_refill_return" ||
+        r.movement_type === "opening_stock"
+      ) {
+        receivedAfterMidnight.full +=
+          (r.to_category === "full" ? qty : 0) - (r.from_category === "full" ? qty : 0);
+        receivedAfterMidnight.empty +=
+          (r.to_category === "empty" ? qty : 0) - (r.from_category === "empty" ? qty : 0);
+        receivedAfterMidnight.damaged +=
+          (r.to_category === "damaged" ? qty : 0) - (r.from_category === "damaged" ? qty : 0);
+      }
+    }
+  }
+
+  opening.totalTracked =
+    opening.full + opening.empty + opening.damaged + opening.missing_disputed + opening.at_filling_plant + opening.with_agents;
+  closing.totalTracked =
+    closing.full + closing.empty + closing.damaged + closing.missing_disputed + closing.at_filling_plant + closing.with_agents;
+
+  return {
+    currentDateIst: targetDate,
+    previousDateIst: previousDate,
+    rolloverTimeIst: "00:00 IST",
+    opening,
+    receivedAfterMidnight,
+    closing
+  };
+}
+
 async function computeAgentBreakdown(client, dateStr) {
   const targetDate = dateStr || getIstDateString();
   const [ledgerRes, usersRes] = await Promise.all([
@@ -1085,6 +1176,7 @@ module.exports = {
   formatLedgerRow,
   computeBalances,
   computeTodaySummary,
+  computeStockRollover,
   computeAgentBreakdown,
   insertConfirmedLedgerEntryInTx,
   listLedgerEntries,

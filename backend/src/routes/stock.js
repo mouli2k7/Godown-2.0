@@ -4,6 +4,7 @@ const { getIstDateString } = require("../utils/dateIst");
 const {
   computeBalances,
   computeTodaySummary,
+  computeStockRollover,
   computeAgentBreakdown,
   listLedgerEntries,
   recordLedgerMovement,
@@ -20,11 +21,12 @@ function createStockRouter({ pool }) {
   router.get("/balances", canViewStock, async (req, res, next) => {
     try {
       const todayIst = getIstDateString();
-      const [balances, todaySummary] = await Promise.all([
+      const [balances, todaySummary, rollover] = await Promise.all([
         computeBalances(pool),
-        computeTodaySummary(pool, todayIst)
+        computeTodaySummary(pool, todayIst),
+        computeStockRollover(pool, todayIst)
       ]);
-      return res.json({ balances, todaySummary });
+      return res.json({ balances, todaySummary, rollover });
     } catch (err) {
       return next(err);
     }

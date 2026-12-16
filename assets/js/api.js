@@ -157,6 +157,45 @@
     return b;
   }
 
+  function computeProtoStockRollover(entries, targetDate) {
+    var today = targetDate || getIstDateString();
+    var prevMs = Date.parse(today + "T12:00:00Z") - 24 * 60 * 60 * 1000;
+    var previousDate = new Date(prevMs).toISOString().slice(0, 10);
+    var confirmed = (entries || []).filter(function (row) { return row.confirmationStatus === "confirmed"; });
+    var hasPrior = confirmed.some(function (row) {
+      return (row.occurredDateIst || getIstDateString(row.occurredAt)) < today;
+    });
+    var opening = { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0, totalTracked: 0 };
+    var closing = { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0, totalTracked: 0 };
+    var receivedAfterMidnight = { full: 0, empty: 0, damaged: 0 };
+    confirmed.forEach(function (r) {
+      var d = r.occurredDateIst || getIstDateString(r.occurredAt);
+      var q = Number(r.quantity || 0);
+      var apply = function (b) {
+        if (r.fromCategory && Object.prototype.hasOwnProperty.call(b, r.fromCategory)) b[r.fromCategory] -= q;
+        if (r.toCategory && Object.prototype.hasOwnProperty.call(b, r.toCategory)) b[r.toCategory] += q;
+      };
+      if (d <= today) apply(closing);
+      if (d < today || (!hasPrior && d === today && r.movementType === "opening_stock")) {
+        apply(opening);
+      } else if (d === today && (r.movementType === "plant_full_receipt" || r.movementType === "plant_refill_return" || r.movementType === "opening_stock")) {
+        receivedAfterMidnight.full += (r.toCategory === "full" ? q : 0) - (r.fromCategory === "full" ? q : 0);
+        receivedAfterMidnight.empty += (r.toCategory === "empty" ? q : 0) - (r.fromCategory === "empty" ? q : 0);
+        receivedAfterMidnight.damaged += (r.toCategory === "damaged" ? q : 0) - (r.fromCategory === "damaged" ? q : 0);
+      }
+    });
+    opening.totalTracked = opening.full + opening.empty + opening.damaged + opening.missing_disputed + opening.at_filling_plant + opening.with_agents;
+    closing.totalTracked = closing.full + closing.empty + closing.damaged + closing.missing_disputed + closing.at_filling_plant + closing.with_agents;
+    return {
+      currentDateIst: today,
+      previousDateIst: previousDate,
+      rolloverTimeIst: "00:00 IST",
+      opening: opening,
+      receivedAfterMidnight: receivedAfterMidnight,
+      closing: closing
+    };
+  }
+
   function computeProtoAgentBreakdown(entries, dateStr) {
     var target = dateStr || getIstDateString();
     var map = {};
@@ -503,6 +542,8 @@
       var tripReqs = readStorage(KEYS.tripRequests) || [];
       var counts = readStorage(KEYS.physicalCounts) || [];
       var bal = computeProtoStockBalances(ledger);
+      var today = getIstDateString();
+      var rollover = computeProtoStockRollover(ledger, today);
       var activeCount = employees.filter(function (e) { return e.active; }).length;
       var pendingOrders = orders.filter(function (o) { return o.status === "pending"; });
       var cancelledOrdersCyl = orders.filter(function (o) { return o.status === "cancelled"; }).reduce(function (s, o) { return s + Number(o.fullQuantity || 0); }, 0);
@@ -525,6 +566,12 @@
             stockAtPlant: bal.at_filling_plant,
             stockWithAgents: bal.with_agents,
             stockTotal: bal.totalTracked,
+            currentDateIst: today,
+            previousDateIst: rollover.previousDateIst,
+            openingFull: rollover.opening.full,
+            openingEmpty: rollover.opening.empty,
+            receivedAfterMidnightFull: rollover.receivedAfterMidnight.full,
+            receivedAfterMidnightEmpty: rollover.receivedAfterMidnight.empty,
             pendingBookingsCount: pendingOrders.length,
             pendingBookingsCylinders: pendingOrders.reduce(function (s, o) { return s + Number(o.fullQuantity || 0); }, 0),
             cancelledOrdersCylinders: cancelledOrdersCyl,
@@ -1406,7 +1453,11 @@
       });
       return Promise.resolve({
         ok: true,
-        data: { balances: computeProtoStockBalances(entries), todaySummary: todaySummary }
+        data: {
+          balances: computeProtoStockBalances(entries),
+          todaySummary: todaySummary,
+          rollover: computeProtoStockRollover(entries, today)
+        }
       });
     },
 

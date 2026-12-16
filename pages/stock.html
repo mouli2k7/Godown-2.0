@@ -105,6 +105,7 @@
 
             var b = res.data.balances || {};
             var today = res.data.todaySummary || {};
+            var rollover = res.data.rollover || null;
 
             var emptyNotice = "";
             if ((b.totalTracked || 0) === 0) {
@@ -127,8 +128,32 @@
             var damagedAlertClass = (b.damaged || 0) > 0 ? " tally-figure-alert" : "";
             var missingAlertClass = (b.missing_disputed || 0) > 0 ? " tally-figure-alert" : "";
 
+            var rolloverHtml = rollover
+              ? '<section class="section" aria-labelledby="rollover-heading">' +
+                '<div class="section-header">' +
+                '<h2 id="rollover-heading">Midnight day rollover (' + esc(rollover.currentDateIst) + " · 12:00 AM IST)</h2>" +
+                "<p>Each day starts at 12:00 midnight IST with opening stock carried over from " + esc(rollover.previousDateIst) + " closing stock. Stock added after 12:00 AM is added on top.</p>" +
+                "</div>" +
+                '<div class="transit-strip" aria-label="Opening stock and new stock after midnight">' +
+                '<div class="transit-item">' +
+                '<span class="type-table muted">Opening stock (prev. night closing)</span>' +
+                '<strong class="type-subheading tabular-nums">' + Number(rollover.opening.full || 0) + " Full · " + Number(rollover.opening.empty || 0) + " Empty</strong>" +
+                "</div>" +
+                '<div class="transit-item">' +
+                '<span class="type-table muted">New stock added after 12:00 AM</span>' +
+                '<strong class="type-subheading tabular-nums">+' + Number(rollover.receivedAfterMidnight.full || 0) + " Full · +" + Number(rollover.receivedAfterMidnight.empty || 0) + " Empty</strong>" +
+                "</div>" +
+                '<div class="transit-item">' +
+                '<span class="type-table muted">Current live balance</span>' +
+                '<strong class="type-subheading tabular-nums">' + Number(b.full || 0) + " Full · " + Number(b.empty || 0) + " Empty</strong>" +
+                "</div>" +
+                "</div>" +
+                "</section>"
+              : "";
+
             container.innerHTML =
               emptyNotice +
+              rolloverHtml +
               '<section class="section" aria-labelledby="godown-tally-heading">' +
               '<div class="section-header">' +
               '<h2 id="godown-tally-heading">Godown stock by category</h2>' +

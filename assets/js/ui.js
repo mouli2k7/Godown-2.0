@@ -90,6 +90,42 @@
     }
   }
 
+  function getTodayIstDateKey() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+    } catch (err) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  var midnightWatcherStarted = false;
+  function startIstMidnightWatcher() {
+    if (midnightWatcherStarted || typeof window === "undefined") return;
+    midnightWatcherStarted = true;
+    var loadedIstDate = getTodayIstDateKey();
+    var notifiedPending = false;
+    window.setInterval(function () {
+      var nowIstDate = getTodayIstDateKey();
+      if (nowIstDate === loadedIstDate) return;
+      var activeEl = document.activeElement;
+      var tag = activeEl && activeEl.tagName ? activeEl.tagName.toUpperCase() : "";
+      var editingForm = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (editingForm) {
+        if (!notifiedPending) {
+          notifiedPending = true;
+          showToast("Past 12:00 AM IST — finish your entry to roll over to " + nowIstDate + ".", false);
+        }
+        return;
+      }
+      window.location.reload();
+    }, 15000);
+  }
+
   function formatTodayIst() {
     try {
       return new Intl.DateTimeFormat("en-IN", {
@@ -639,6 +675,8 @@
         return { allowed: false, context: context };
       }
 
+      startIstMidnightWatcher();
+
       return { allowed: true, context: context };
     });
   }
@@ -662,6 +700,7 @@
     formatIstTimestamp: formatIstTimestamp,
     formatIstTime: formatIstTime,
     formatTodayIst: formatTodayIst,
+    getTodayIstDateKey: getTodayIstDateKey,
     formatDuration: formatDuration,
     renderCylinderChip: renderCylinderChip,
     showToast: showToast,

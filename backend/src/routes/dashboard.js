@@ -1,7 +1,8 @@
 const express = require("express");
 const { requireAuth } = require("../middleware/auth");
 const { getModulesForRole, getRoleLabel } = require("../permissions");
-const { computeBalances } = require("../services/stockService");
+const { computeBalances, computeStockRollover } = require("../services/stockService");
+const { getIstDateString } = require("../utils/dateIst");
 
 async function safeQuery(fn, fallbackValue) {
   try {
@@ -28,11 +29,13 @@ function createDashboardRouter({ pool }) {
       };
 
       if (role === "admin") {
+        const todayIst = getIstDateString();
         const [
           usersCountRes,
           auditCountRes,
           pendingCorrRes,
           balances,
+          rollover,
           ordersRes,
           tripsRes,
           tripReqRes,
@@ -52,6 +55,10 @@ function createDashboardRouter({ pool }) {
           safeQuery(
             () => computeBalances(pool),
             { full: 0, empty: 0, damaged: 0, missing_disputed: 0, at_filling_plant: 0, with_agents: 0, totalTracked: 0 }
+          ),
+          safeQuery(
+            () => computeStockRollover(pool, todayIst),
+            null
           ),
           safeQuery(
             () =>
@@ -103,6 +110,12 @@ function createDashboardRouter({ pool }) {
           stockAtPlant: Number(balances.at_filling_plant || 0),
           stockWithAgents: Number(balances.with_agents || 0),
           stockTotal: Number(balances.totalTracked || 0),
+          currentDateIst: todayIst,
+          previousDateIst: rollover ? rollover.previousDateIst : null,
+          openingFull: rollover ? Number(rollover.opening.full || 0) : Number(balances.full || 0),
+          openingEmpty: rollover ? Number(rollover.opening.empty || 0) : Number(balances.empty || 0),
+          receivedAfterMidnightFull: rollover ? Number(rollover.receivedAfterMidnight.full || 0) : 0,
+          receivedAfterMidnightEmpty: rollover ? Number(rollover.receivedAfterMidnight.empty || 0) : 0,
           pendingBookingsCount: Number(ordRow.pending_orders_count || 0),
           pendingBookingsCylinders: Number(ordRow.pending_bookings_cylinders || 0),
           cancelledOrdersCylinders: Number(ordRow.cancelled_orders_cylinders || 0),

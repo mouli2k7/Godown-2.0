@@ -7,6 +7,7 @@ const { createApp } = require("../backend/src/app");
 const { createPool } = require("../backend/src/db");
 const { runMigrations } = require("../backend/scripts/migrate");
 const { seedAdmin } = require("../backend/scripts/seed");
+const { computeStockRollover } = require("../backend/src/services/stockService");
 const { getIstDateString } = require("../backend/src/utils/dateIst");
 
 function createPhase6InMemoryPool() {
@@ -901,6 +902,17 @@ describe("Phase 6: Daily Dashboard, Agent Performance, and Stock Planning", () =
     assert.equal(dec11.stock.opening.full, 11);
     assert.equal(dec11.operations.fullReceivedFromPlant, 22);
     assert.equal(dec11.stock.closing.full, 33);
+
+    const rolloverDec11 = await computeStockRollover(pool, "2026-12-11");
+    assert.ok(rolloverDec11);
+    assert.equal(rolloverDec11.previousDateIst, "2026-12-10");
+    assert.equal(rolloverDec11.opening.full, 11);
+    assert.equal(rolloverDec11.receivedAfterMidnight.full, 22);
+    assert.equal(rolloverDec11.closing.full, 33);
+
+    const balRes = await godownMgrSession.get("/api/stock/balances");
+    assert.equal(balRes.status, 200);
+    assert.ok(balRes.body.rollover);
   });
 
   it("prevents plant-receipt double counting via linked ledger receipts, handles short/over deliveries, warns on unlinked receipts, enforces 409 & atomic rollback, and limits godown_manager to minimal open-incoming list", async () => {
