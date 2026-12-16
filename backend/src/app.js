@@ -13,6 +13,7 @@ const { createAttendanceRouter } = require("./routes/attendance");
 const { createScannerRouter } = require("./routes/scanner");
 const { createStockRouter } = require("./routes/stock");
 const { createTripsRouter } = require("./routes/trips");
+const { createTripRequestsRouter } = require("./routes/tripRequests");
 const { createCorrectionsRouter } = require("./routes/corrections");
 const { createReportsRouter } = require("./routes/reports");
 const { createPlanningRouter } = require("./routes/planning");
@@ -49,6 +50,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   app.use("/api/attendance", createAttendanceRouter({ pool, scannerAdapter }));
   app.use("/api/stock", createStockRouter({ pool }));
   app.use("/api/trips", createTripsRouter({ pool, scannerAdapter }));
+  app.use("/api/trip-requests", createTripRequestsRouter({ pool }));
   app.use("/api/corrections", createCorrectionsRouter({ pool }));
   app.use("/api/reports", createReportsRouter({ pool }));
   app.use("/api/planning", createPlanningRouter({ pool }));

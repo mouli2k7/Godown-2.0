@@ -90,6 +90,9 @@
 | `GET /api/trips`, `GET /api/trips/:id` | All trips | All trips | All trips | `403` | Own trips only (`403` others) | `403` | `401` |
 | `GET /api/trips/agents`, `POST /api/trips/dispatch-pending`, `POST /api/trips/:id/confirm-dispatch`, `POST /api/trips/:id/confirm-return` | Yes | Yes | Yes | `403` | `403` | `403` | `401` |
 | `POST /api/trips/:id/cancel` (pending dispatch only) | Yes | Creator only | Creator only | `403` | `403` | `403` | `401` |
+| `GET /api/trip-requests` (delivery agent self-entered trip requests) | All requests | All requests | `403` | `403` | Own requests & context | `403` | `401` |
+| `POST /api/trip-requests` (1st trip full taken; 2nd+ empties/full brought back + next full) | `403` | `403` | `403` | `403` | Yes (own account) | `403` | `401` |
+| `PATCH /api/trip-requests/:id`, `POST /api/trip-requests/:id/approve`, `/decline` | Yes | Yes | `403` | `403` | `403` | `403` | `401` |
 
 ---
 

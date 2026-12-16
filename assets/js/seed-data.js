@@ -485,6 +485,7 @@ window.HPG_SEED = {
 
   correctionRequests: [],
   tripRevisions: [],
+  tripRequests: [],
 
   pendingOrders: [
     {

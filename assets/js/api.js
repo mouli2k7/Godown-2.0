@@ -13,6 +13,7 @@
     stockLedger: "hpg_stock_ledger",
     physicalCounts: "hpg_physical_counts",
     trips: "hpg_trips",
+    tripRequests: "hpg_trip_requests",
     corrections: "hpg_corrections",
     tripRevisions: "hpg_trip_revisions",
     pendingOrders: "hpg_pending_orders",
@@ -67,7 +68,7 @@
   }
 
   function ensureSeeded() {
-    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [], pendingOrders: [], incomingStock: [], planningSettings: { safetyBufferFull: 0 }, dealership: {} };
+    var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], tripRequests: [], correctionRequests: [], tripRevisions: [], pendingOrders: [], incomingStock: [], planningSettings: { safetyBufferFull: 0 }, dealership: {} };
     if (readStorage(KEYS.employees) === undefined) writeStorage(KEYS.employees, seed.employees || []);
     if (readStorage(KEYS.auditLog) === undefined) writeStorage(KEYS.auditLog, seed.auditLog || []);
     if (readStorage(KEYS.fingers) === undefined) writeStorage(KEYS.fingers, seed.fingers || {});
@@ -75,6 +76,7 @@
     if (readStorage(KEYS.stockLedger) === undefined) writeStorage(KEYS.stockLedger, seed.stockLedger || []);
     if (readStorage(KEYS.physicalCounts) === undefined) writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
     if (readStorage(KEYS.trips) === undefined) writeStorage(KEYS.trips, seed.trips || []);
+    if (readStorage(KEYS.tripRequests) === undefined) writeStorage(KEYS.tripRequests, seed.tripRequests || []);
     if (readStorage(KEYS.corrections) === undefined) writeStorage(KEYS.corrections, seed.correctionRequests || []);
     if (readStorage(KEYS.tripRevisions) === undefined) writeStorage(KEYS.tripRevisions, seed.tripRevisions || []);
     if (readStorage(KEYS.pendingOrders) === undefined) writeStorage(KEYS.pendingOrders, seed.pendingOrders || []);
@@ -2023,9 +2025,168 @@
       return Promise.resolve({ ok: true, data: { settings: s } });
     },
 
+    getTripRequests: function (filters, actor) {
+      if (isServerMode()) {
+        var params = new URLSearchParams();
+        if (filters && filters.status && filters.status !== "all") params.set("status", filters.status);
+        var qs = params.toString();
+        return apiFetch("/api/trip-requests" + (qs ? "?" + qs : ""), { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load trip requests." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = clone(readStorage(KEYS.tripRequests) || []);
+      var trips = readStorage(KEYS.trips) || [];
+      var today = getIstDateString();
+      var scoped = actor && actor.role === "delivery"
+        ? list.filter(function (r) { return r.deliveryAgentCode === actor.id; })
+        : list;
+      var agentCtx = null;
+      if (actor && actor.role === "delivery") {
+        var myTrips = trips.filter(function (t) { return t.deliveryAgentCode === actor.id; });
+        var openT = myTrips.filter(function (t) { return t.status === "open"; })[0] || null;
+        var todayCnt = myTrips.filter(function (t) { return t.status !== "cancelled" && t.status !== "pending" && (t.dispatchDateIst || getIstDateString(t.dispatchAt || t.createdAt)) === today; }).length;
+        agentCtx = {
+          todayIst: today,
+          tripsTodayCount: todayCnt,
+          nextSequenceForDay: todayCnt + 1,
+          hasOpenTrip: Boolean(openT),
+          openTrip: openT,
+          hasPendingDispatch: myTrips.some(function (t) { return t.status === "pending"; }),
+          hasPendingRequest: scoped.some(function (r) { return r.status === "pending"; })
+        };
+      }
+      return Promise.resolve({
+        ok: true,
+        data: {
+          requests: scoped,
+          pendingCount: scoped.filter(function (r) { return r.status === "pending"; }).length,
+          agentContext: agentCtx
+        }
+      });
+    },
+
+    createTripRequest: function (payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/trip-requests", {
+          method: "POST",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not submit trip request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.tripRequests) || [];
+      var trips = readStorage(KEYS.trips) || [];
+      var agentCode = actor ? actor.id : "EMP-004";
+      if (list.some(function (r) { return r.deliveryAgentCode === agentCode && r.status === "pending"; })) {
+        return Promise.resolve({ ok: false, status: 409, error: "You already have a pending trip request awaiting approval." });
+      }
+      var openT = trips.filter(function (t) { return t.deliveryAgentCode === agentCode && t.status === "open"; })[0] || null;
+      var today = getIstDateString();
+      var seq = trips.filter(function (t) { return t.deliveryAgentCode === agentCode && (t.dispatchDateIst || getIstDateString(t.dispatchAt || t.createdAt)) === today && t.status !== "cancelled"; }).length + 1;
+      var nextId = list.reduce(function (m, r) { return Math.max(m, r.id || 0); }, 0) + 1;
+      var reqItem = {
+        id: nextId,
+        requestCode: "TRQ-" + String(nextId).padStart(4, "0"),
+        deliveryAgentCode: agentCode,
+        deliveryAgentName: actor ? actor.name : "Agent",
+        requestDate: today,
+        tripSequenceForDay: seq,
+        closesTripId: openT ? openT.id : null,
+        closesTripCode: openT ? openT.tripCode : null,
+        requestedNextFull: Number(payload.nextFullDispatched),
+        requestedPrevEmptyReturned: payload.prevEmptyReturned !== undefined && payload.prevEmptyReturned !== null && payload.prevEmptyReturned !== "" ? Number(payload.prevEmptyReturned) : null,
+        requestedPrevFullUndelivered: payload.prevFullReturnedUndelivered !== undefined && payload.prevFullReturnedUndelivered !== "" ? Number(payload.prevFullReturnedUndelivered) : null,
+        agentNotes: payload.notes || "",
+        status: "pending",
+        approvedNextFull: null,
+        approvedPrevEmptyReturned: null,
+        approvedPrevFullUndelivered: null,
+        wasEdited: false,
+        reviewedByName: null,
+        reviewedAt: null,
+        reviewNote: "",
+        createdAt: new Date().toISOString()
+      };
+      list.unshift(reqItem);
+      writeStorage(KEYS.tripRequests, list);
+      return Promise.resolve({ ok: true, data: { request: reqItem, duplicate: false } });
+    },
+
+    editTripRequest: function (id, payload) {
+      if (isServerMode()) {
+        return apiFetch("/api/trip-requests/" + encodeURIComponent(id), {
+          method: "PATCH",
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not edit trip request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.tripRequests) || [];
+      var target = list.filter(function (r) { return String(r.id) === String(id); })[0];
+      if (!target || target.status !== "pending") return Promise.resolve({ ok: false, status: 409, error: "Pending request not found." });
+      if (payload.nextFullDispatched !== undefined) target.approvedNextFull = Number(payload.nextFullDispatched);
+      if (payload.prevEmptyReturned !== undefined && payload.prevEmptyReturned !== null && payload.prevEmptyReturned !== "") target.approvedPrevEmptyReturned = Number(payload.prevEmptyReturned);
+      if (payload.prevFullReturnedUndelivered !== undefined && payload.prevFullReturnedUndelivered !== null && payload.prevFullReturnedUndelivered !== "") target.approvedPrevFullUndelivered = Number(payload.prevFullReturnedUndelivered);
+      target.wasEdited = true;
+      target.reviewNote = payload.reviewNote || target.reviewNote || "";
+      writeStorage(KEYS.tripRequests, list);
+      return Promise.resolve({ ok: true, data: { request: target } });
+    },
+
+    approveTripRequest: function (id, payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/trip-requests/" + encodeURIComponent(id) + "/approve", {
+          method: "POST",
+          body: JSON.stringify(payload || {})
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not approve trip request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.tripRequests) || [];
+      var target = list.filter(function (r) { return String(r.id) === String(id); })[0];
+      if (!target || target.status !== "pending") return Promise.resolve({ ok: false, status: 409, error: "Pending request not found." });
+      target.status = "approved";
+      target.approvedNextFull = payload && payload.nextFullDispatched !== undefined ? Number(payload.nextFullDispatched) : (target.approvedNextFull || target.requestedNextFull);
+      target.reviewedByName = actor ? actor.name : "Manager";
+      target.reviewedAt = new Date().toISOString();
+      target.reviewNote = (payload && payload.reviewNote) || "";
+      writeStorage(KEYS.tripRequests, list);
+      return Promise.resolve({ ok: true, data: { request: target } });
+    },
+
+    declineTripRequest: function (id, payload, actor) {
+      if (isServerMode()) {
+        return apiFetch("/api/trip-requests/" + encodeURIComponent(id) + "/decline", {
+          method: "POST",
+          body: JSON.stringify(payload || {})
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not decline trip request." };
+          return { ok: true, data: res.data };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.tripRequests) || [];
+      var target = list.filter(function (r) { return String(r.id) === String(id); })[0];
+      if (!target || target.status !== "pending") return Promise.resolve({ ok: false, status: 409, error: "Pending request not found." });
+      target.status = "declined";
+      target.reviewedByName = actor ? actor.name : "Manager";
+      target.reviewedAt = new Date().toISOString();
+      target.reviewNote = (payload && (payload.reviewNote || payload.comment)) || "";
+      writeStorage(KEYS.tripRequests, list);
+      return Promise.resolve({ ok: true, data: { request: target } });
+    },
+
     resetSampleData: function () {
       if (isServerMode()) return Promise.resolve(false);
-      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], correctionRequests: [], tripRevisions: [], pendingOrders: [], incomingStock: [], planningSettings: { safetyBufferFull: 0 } };
+      var seed = window.HPG_SEED || { employees: [], auditLog: [], fingers: {}, attendance: [], stockLedger: [], physicalCounts: [], trips: [], tripRequests: [], correctionRequests: [], tripRevisions: [], pendingOrders: [], incomingStock: [], planningSettings: { safetyBufferFull: 0 } };
       writeStorage(KEYS.employees, seed.employees || []);
       writeStorage(KEYS.auditLog, seed.auditLog || []);
       writeStorage(KEYS.fingers, seed.fingers || {});
@@ -2033,6 +2194,7 @@
       writeStorage(KEYS.stockLedger, seed.stockLedger || []);
       writeStorage(KEYS.physicalCounts, seed.physicalCounts || []);
       writeStorage(KEYS.trips, seed.trips || []);
+      writeStorage(KEYS.tripRequests, seed.tripRequests || []);
       writeStorage(KEYS.corrections, seed.correctionRequests || []);
       writeStorage(KEYS.tripRevisions, seed.tripRevisions || []);
       writeStorage(KEYS.pendingOrders, seed.pendingOrders || []);

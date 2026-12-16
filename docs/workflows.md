@@ -85,6 +85,12 @@ flowchart TD
     K -- "Mismatch" --> M["Trip status: Discrepancy (flagged, never hidden)"]
 ```
 
+### 3C. Delivery Agent Self-Service Trip Requests
+
+- **1st trip of the day:** Delivery staff enter only how many full cylinders they took out (`POST /api/trip-requests`), creating a `pending` request with no stock change.
+- **2nd+ trip of the day (turnaround):** When returning for the next trip, delivery staff enter empty cylinders brought back, full cylinders brought back undelivered (when closing an open trip), and full cylinders taking next.
+- **Review:** Sent to both `godown_manager` and `admin`. Either role can approve, edit quantities before approving (keeping original requested figures alongside approved values), or decline (`409` if already reviewed by the other). On approval, any open trip return and the new dispatch are posted atomically to `trips` and `stock_ledger_entries`.
+
 ---
 
 ## 4. Physical Stock Count and Discrepancy Workflow (Phase 3)
