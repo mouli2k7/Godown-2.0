@@ -56,7 +56,10 @@ function attachSessionUser({ pool, sessionSecret, cookieName }) {
     try {
       const token = req.cookies ? req.cookies[cookieName] : null;
       const portalToken = req.get("x-portal-token") || "";
-      req.user = token ? await findSessionUser(pool, token, sessionSecret, portalToken) : null;
+      const checkPortalSwitch = Boolean(req.cookies && req.cookies.hpg_ps === "1");
+      req.user = token
+        ? await findSessionUser(pool, token, sessionSecret, portalToken, { checkPortalSwitch })
+        : null;
       next();
     } catch (err) {
       next(err);

@@ -63,7 +63,8 @@ function createPool(databaseUrl, options = {}) {
       ? {
           max: Number(process.env.PG_POOL_MAX || 5),
           idleTimeoutMillis: 10000,
-          connectionTimeoutMillis: 10000
+          connectionTimeoutMillis: 10000,
+          allowExitOnIdle: true
         }
       : {})
   });

@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "regions": ["hnd1"],
   "functions": {
     "api/index.js": {
       "includeFiles": "{index.html,pages/**,assets/**,backend/**,database/**}"

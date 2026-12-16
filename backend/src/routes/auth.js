@@ -587,6 +587,12 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
         secure: Boolean(config.isProduction),
         path: "/"
       });
+      res.clearCookie("hpg_ps", {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: Boolean(config.isProduction),
+        path: "/"
+      });
       return res.json({ ok: true });
     } catch (err) {
       return next(err);
@@ -624,6 +630,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
       if (Number(target.id) === Number(realAdmin.id)) {
         if (!tabScoped) {
           await clearPortalSwitch(pool, rawToken, config.sessionSecret);
+          res.clearCookie("hpg_ps", { httpOnly: true, sameSite: "lax", secure: Boolean(config.isProduction), path: "/" });
         }
         await insertAuditLog(pool, {
           actor: realAdmin,
@@ -642,6 +649,12 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
         portalToken = createdTab.portalToken;
       } else {
         await setPortalSwitch(pool, rawToken, config.sessionSecret, realAdmin.id, target.id);
+        res.cookie("hpg_ps", "1", {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: Boolean(config.isProduction),
+          path: "/"
+        });
       }
 
       await insertAuditLog(pool, {
@@ -685,6 +698,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
         await clearPortalTabSession(pool, rawPortalToken, config.sessionSecret);
       } else {
         await clearPortalSwitch(pool, rawToken, config.sessionSecret);
+        res.clearCookie("hpg_ps", { httpOnly: true, sameSite: "lax", secure: Boolean(config.isProduction), path: "/" });
       }
       const adminRow = await findUserByParam(pool, realAdmin.id);
       await insertAuditLog(pool, {

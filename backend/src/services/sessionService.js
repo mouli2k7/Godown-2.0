@@ -32,10 +32,13 @@ async function createSession(pool, userId, secret, ttlMs, options = {}) {
     );
   }
 
+  // Prune expired sessions opportunistically (fail-open for test mocks without matching regex)
+  await pool.query("DELETE FROM sessions WHERE expires_at <= NOW()").catch(() => {});
+
   return { rawToken, expiresAt };
 }
 
-async function findSessionUser(pool, rawToken, secret, rawPortalToken = "") {
+async function findSessionUser(pool, rawToken, secret, rawPortalToken = "", options = {}) {
   if (!rawToken) {
     return null;
   }
@@ -126,41 +129,43 @@ async function findSessionUser(pool, rawToken, secret, rawPortalToken = "") {
       }
     }
 
-    try {
-      const switchRes = await pool.query(
-        `SELECT tu.id, tu.employee_code, tu.name, tu.username, tu.role, tu.phone, tu.active, tu.joined_date, tu.created_at
-         FROM session_portal_switches sps
-         JOIN users tu ON tu.id = sps.target_user_id
-         WHERE sps.sid = $1
-           AND tu.active = TRUE`,
-        [sid]
-      );
-      if (switchRes.rows.length > 0) {
-        const target = switchRes.rows[0];
-        return {
-          id: target.id,
-          dbId: target.id,
-          employeeCode: target.employee_code,
-          name: target.name,
-          username: target.username,
-          role: target.role,
-          phone: target.phone || "",
-          active: target.active,
-          joinedDate: formatDateOnly(target.joined_date || target.created_at),
-          createdAt: target.created_at,
-          impersonatedBy: {
-            id: adminUser.id,
-            dbId: adminUser.dbId,
-            employeeCode: adminUser.employeeCode,
-            name: adminUser.name,
-            username: adminUser.username,
-            role: adminUser.role
-          }
-        };
-      }
-    } catch (err) {
-      if (!isMissingProfileSchemaOrMockErr(err)) {
-        throw err;
+    if (options.checkPortalSwitch) {
+      try {
+        const switchRes = await pool.query(
+          `SELECT tu.id, tu.employee_code, tu.name, tu.username, tu.role, tu.phone, tu.active, tu.joined_date, tu.created_at
+           FROM session_portal_switches sps
+           JOIN users tu ON tu.id = sps.target_user_id
+           WHERE sps.sid = $1
+             AND tu.active = TRUE`,
+          [sid]
+        );
+        if (switchRes.rows.length > 0) {
+          const target = switchRes.rows[0];
+          return {
+            id: target.id,
+            dbId: target.id,
+            employeeCode: target.employee_code,
+            name: target.name,
+            username: target.username,
+            role: target.role,
+            phone: target.phone || "",
+            active: target.active,
+            joinedDate: formatDateOnly(target.joined_date || target.created_at),
+            createdAt: target.created_at,
+            impersonatedBy: {
+              id: adminUser.id,
+              dbId: adminUser.dbId,
+              employeeCode: adminUser.employeeCode,
+              name: adminUser.name,
+              username: adminUser.username,
+              role: adminUser.role
+            }
+          };
+        }
+      } catch (err) {
+        if (!isMissingProfileSchemaOrMockErr(err)) {
+          throw err;
+        }
       }
     }
   }
