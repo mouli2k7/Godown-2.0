@@ -367,7 +367,22 @@
     var pageTitle = options.pageTitle || "Operations";
     var serverMode = window.HPG_API.isServerMode();
 
-    return window.HPG_AUTH.getActiveContext().then(function (context) {
+    var portalSetup = Promise.resolve();
+    try {
+      var curUrl = new URL(window.location.href);
+      var openPortalTarget = curUrl.searchParams.get("openPortal");
+      if (openPortalTarget) {
+        curUrl.searchParams.delete("openPortal");
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, document.title, curUrl.pathname + curUrl.search + curUrl.hash);
+        }
+        portalSetup = window.HPG_API.impersonateUser(openPortalTarget, { tabScoped: true });
+      }
+    } catch (err) {
+      portalSetup = Promise.resolve();
+    }
+
+    return portalSetup.then(function () { return window.HPG_AUTH.getActiveContext(); }).then(function (context) {
       var dealership = window.HPG_API.getDealership();
       var isAdmin = context.isSignedIn && context.effectiveRole === "admin";
 
@@ -427,6 +442,24 @@
             "</button>"
           : "";
 
+        var portalBanner =
+          context.isSignedIn && context.effectiveUser && context.effectiveUser.impersonatedBy
+            ? '<div style="background: var(--amber-50); border-bottom: 1px solid var(--amber-300); padding: var(--space-2) var(--space-4);">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap;font-size:0.875rem;color:var(--ink);">' +
+              '<span><strong>Staff portal view:</strong> Operating as <strong>' +
+              escapeHtml(context.effectiveUser.name) +
+              "</strong> (" +
+              escapeHtml(window.HPG_AUTH.getRoleLabel(context.effectiveRole)) +
+              " · " +
+              escapeHtml(context.effectiveUser.employeeCode || context.effectiveUser.id) +
+              ") · Signed in as Admin " +
+              escapeHtml(context.effectiveUser.impersonatedBy.name || "") +
+              "</span>" +
+              '<button type="button" id="hpg-exit-portal-btn" class="btn btn-secondary" style="min-height:36px;padding:0 12px;font-size:0.875rem;">Return to Admin portal</button>' +
+              "</div>" +
+              "</div>"
+            : "";
+
         topbarRoot.innerHTML =
           '<header class="topbar">' +
           '<div class="topbar-inner">' +
@@ -444,7 +477,21 @@
           userSummary +
           "</div>" +
           "</div>" +
-          "</header>";
+          "</header>" +
+          portalBanner;
+
+        var exitPortalBtn = document.getElementById("hpg-exit-portal-btn");
+        if (exitPortalBtn) {
+          exitPortalBtn.addEventListener("click", function () {
+            window.HPG_API.stopImpersonating().then(function (res) {
+              if (!res.ok) {
+                showToast(res.error || "Could not return to Admin portal.", true);
+                return;
+              }
+              window.location.href = "staff.html";
+            });
+          });
+        }
 
         var switcher = document.getElementById("hpg-role-switcher");
         if (switcher) {

@@ -73,7 +73,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   const loginRateLimiter = createLoginRateLimiter(loginRateLimitOptions);
 
   app.use("/api/auth", createAuthRouter({ pool, config, loginRateLimiter }));
-  app.use("/api/users", createUsersRouter({ pool }));
+  app.use("/api/users", createUsersRouter({ pool, config }));
   app.use("/api/scanner", createScannerRouter({ scannerAdapter }));
   app.use("/api/employees", createEmployeesRouter({ pool, config, scannerAdapter }));
   app.use("/api/attendance", createAttendanceRouter({ pool, config, scannerAdapter }));

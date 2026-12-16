@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const { getConfig } = require("../src/config");
 const { createPool } = require("../src/db");
 const { seedAdmin } = require("./seed");
+const { upsertUserProfileDetails } = require("../src/services/profileService");
 const { recordLedgerMovement, recordPhysicalCount } = require("../src/services/stockService");
 const { createPendingOrder, createIncomingStock } = require("../src/services/planningService");
 const { getIstDateString } = require("../src/utils/dateIst");
@@ -37,6 +38,15 @@ async function ensureDemoUsers(pool) {
       [u.employeeCode, u.name, u.username, passwordHash, u.role, u.phone]
     );
     byUsername[u.username] = inserted.rows[0];
+    const cfg = getConfig();
+    if (cfg.biometricKey || cfg.sessionSecret) {
+      await upsertUserProfileDetails(
+        pool,
+        inserted.rows[0].id,
+        { plainPassword: demoPassword },
+        cfg
+      );
+    }
   }
 
   return byUsername;

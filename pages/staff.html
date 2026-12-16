@@ -91,6 +91,16 @@
           "</select>" +
           '<span class="field-help">Role determines which menus and records the employee can open.</span>' +
           "</div>" +
+          '<div class="field-row">' +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-designation">Designation <span class="field-optional">(optional)</span></label>' +
+          '<input id="staff-designation" class="field-control" type="text" placeholder="e.g. Senior Delivery Agent">' +
+          "</div>" +
+          '<div class="field">' +
+          '<label class="field-label" for="staff-email">Mail ID <span class="field-optional">(optional)</span></label>' +
+          '<input id="staff-email" class="field-control" type="email" placeholder="staff@example.com">' +
+          "</div>" +
+          "</div>" +
           '<div class="field">' +
           '<label class="field-label" for="staff-joined">Joined date</label>' +
           '<input id="staff-joined" class="field-control" type="date">' +
@@ -135,6 +145,7 @@
           "</div>" +
           '<div id="staff-table-wrap" class="ledger-wrap"></div>' +
           "</section>" +
+          '<section id="profile-requests-section" class="section" aria-labelledby="profile-requests-heading"></section>' +
           '<section id="kiosk-devices-section" class="section" aria-labelledby="kiosk-devices-heading"></section>';
 
         var formSection = document.getElementById("staff-form-section");
@@ -149,6 +160,8 @@
         var passwordInput = document.getElementById("staff-password");
         var passwordHelp = document.getElementById("staff-password-help");
         var roleInput = document.getElementById("staff-role");
+        var designationInput = document.getElementById("staff-designation");
+        var emailInput = document.getElementById("staff-email");
         var joinedInput = document.getElementById("staff-joined");
         var phoneInput = document.getElementById("staff-phone");
         var saveBtn = document.getElementById("save-staff-btn");
@@ -172,6 +185,8 @@
             nameInput.value = employee.name || "";
             usernameInput.value = employee.username || "";
             roleInput.value = employee.role || "delivery";
+            designationInput.value = employee.rawDesignation || "";
+            emailInput.value = employee.email || "";
             joinedInput.value = employee.joinedDate || "";
             phoneInput.value = employee.phone || "";
             if (serverMode) {
@@ -186,6 +201,8 @@
             nameInput.value = "";
             usernameInput.value = "";
             roleInput.value = "delivery";
+            designationInput.value = "";
+            emailInput.value = "";
             joinedInput.value = new Date().toISOString().slice(0, 10);
             phoneInput.value = "";
             if (serverMode) {
@@ -218,6 +235,8 @@
             name: nameInput.value,
             username: usernameInput.value,
             role: roleInput.value,
+            designation: designationInput.value,
+            email: emailInput.value,
             joinedDate: joinedInput.value,
             phone: phoneInput.value
           };
@@ -248,8 +267,12 @@
           });
         });
 
+        var staffCache = [];
+
         function renderTable() {
-          window.HPG_API.getEmployees().then(function (all) {
+          window.HPG_API.getEmployeeCredentials().then(function (credRes) {
+            var all = credRes.ok ? (credRes.employees || []) : [];
+            staffCache = all;
             var tallyWrap = document.getElementById("staff-tally-wrap");
             if (tallyWrap) {
               var activeCount = all.filter(function (e) { return e.active; }).length;
@@ -273,7 +296,7 @@
               if (sFilter === "active" && !emp.active) return false;
               if (sFilter === "inactive" && emp.active) return false;
               if (q) {
-                var hay = (emp.id + " " + (emp.username || "") + " " + emp.name + " " + (emp.phone || "")).toLowerCase();
+                var hay = (emp.id + " " + (emp.username || "") + " " + emp.name + " " + (emp.designation || "") + " " + (emp.email || "") + " " + (emp.phone || "")).toLowerCase();
                 if (hay.indexOf(q) === -1) return false;
               }
               return true;
@@ -312,17 +335,31 @@
                     '<button type="button" class="btn btn-secondary" data-toggle-active="' + esc(emp.id) + '">Reactivate</button>';
                 }
 
+                var portalBtn =
+                  !isSelf && emp.active
+                    ? '<a class="btn btn-primary" href="dashboard.html?openPortal=' + encodeURIComponent(emp.id) + '" target="_blank" rel="noopener">Open portal</a>'
+                    : "";
+
+                var pwdDisplay = emp.loginPassword
+                  ? '<div class="cluster" style="gap:var(--space-2);">' +
+                    '<code data-pwd-code="' + esc(emp.id) + '" style="font-size:0.875rem;">••••••••</code>' +
+                    '<button type="button" class="btn btn-quiet" style="min-height:30px;padding:0 8px;font-size:0.8125rem;" data-toggle-pwd="' + esc(emp.id) + '">Show</button>' +
+                    "</div>"
+                  : '<span class="type-caption">Set via Edit / next login</span>';
+
                 return (
                   "<tr>" +
                   "<td>" + esc(emp.id) + "</td>" +
-                  '<td data-label="Name"><strong><a href="staff-profile.html?id=' + encodeURIComponent(emp.id) + '">' + esc(emp.name) + "</a></strong></td>" +
-                  '<td data-label="Username">' + esc(emp.username || "—") + "</td>" +
+                  '<td data-label="Name"><strong><a href="staff-profile.html?id=' + encodeURIComponent(emp.id) + '">' + esc(emp.name) + "</a></strong>" +
+                    (emp.designation ? '<div class="type-caption">' + esc(emp.designation) + "</div>" : "") + "</td>" +
+                  '<td data-label="User ID & Password"><div><strong>' + esc(emp.username || "—") + "</strong></div>" + pwdDisplay + "</td>" +
                   '<td data-label="Role"><span class="' + roleClass + '">' + esc(window.HPG_AUTH.getRoleLabel(emp.role)) + "</span></td>" +
-                  '<td data-label="Joined" class="tabular-nums">' + esc(emp.joinedDate || "—") + "</td>" +
-                  '<td data-label="Phone" class="tabular-nums">' + esc(emp.phone || "—") + "</td>" +
+                  '<td data-label="Contact" class="tabular-nums">' + esc(emp.phone || "—") +
+                    (emp.email ? '<div class="type-caption">' + esc(emp.email) + "</div>" : "") + "</td>" +
                   '<td data-label="Status">' + statusBadge + "</td>" +
                   '<td data-label="Actions">' +
                   '<div class="cluster">' +
+                  portalBtn +
                   '<a class="btn btn-secondary" href="finger-enrollment.html?id=' + encodeURIComponent(emp.id) + '">Fingers</a>' +
                   '<button type="button" class="btn btn-secondary" data-edit-id="' + esc(emp.id) + '">Edit</button>' +
                   toggleAction +
@@ -335,15 +372,14 @@
 
             tableWrap.innerHTML =
               '<table class="ledger ledger-responsive">' +
-              '<caption id="staff-list-heading" class="ledger-caption">Staff directory (' + filtered.length + ")</caption>" +
+              '<caption id="staff-list-heading" class="ledger-caption">Staff directory &amp; login credentials (' + filtered.length + ")</caption>" +
               "<thead>" +
               "<tr>" +
               '<th scope="col">Staff ID</th>' +
               '<th scope="col">Full name</th>' +
-              '<th scope="col">Username</th>' +
+              '<th scope="col">User ID &amp; password</th>' +
               '<th scope="col">Role</th>' +
-              '<th scope="col">Joined</th>' +
-              '<th scope="col">Phone</th>' +
+              '<th scope="col">Contact</th>' +
               '<th scope="col">Status</th>' +
               '<th scope="col">Actions</th>' +
               "</tr>" +
@@ -356,11 +392,31 @@
         }
 
         tableWrap.addEventListener("click", function (event) {
+          var pwdBtn = event.target.closest("[data-toggle-pwd]");
+          if (pwdBtn) {
+            var empId = pwdBtn.getAttribute("data-toggle-pwd");
+            var matched = staffCache.filter(function (item) { return item.id === empId; })[0];
+            var codeEl = tableWrap.querySelector('[data-pwd-code="' + empId.replace(/"/g, '\\"') + '"]');
+            if (matched && matched.loginPassword && codeEl) {
+              var showing = pwdBtn.getAttribute("data-showing") === "1";
+              codeEl.textContent = showing ? "••••••••" : matched.loginPassword;
+              pwdBtn.textContent = showing ? "Show" : "Hide";
+              pwdBtn.setAttribute("data-showing", showing ? "0" : "1");
+            }
+            return;
+          }
+
           var editBtn = event.target.closest("[data-edit-id]");
           if (editBtn) {
-            window.HPG_API.getEmployeeById(editBtn.getAttribute("data-edit-id")).then(function (emp) {
-              if (emp) openForm(emp);
-            });
+            var targetEditId = editBtn.getAttribute("data-edit-id");
+            var cachedEmp = staffCache.filter(function (item) { return item.id === targetEditId; })[0];
+            if (cachedEmp) {
+              openForm(cachedEmp);
+            } else {
+              window.HPG_API.getEmployeeById(targetEditId).then(function (emp) {
+                if (emp) openForm(emp);
+              });
+            }
             return;
           }
 
@@ -418,6 +474,114 @@
         statusFilter.addEventListener("change", renderTable);
 
         renderTable();
+
+        var profReqSec = document.getElementById("profile-requests-section");
+        function renderProfileRequests() {
+          if (!profReqSec) return;
+          window.HPG_API.getProfileChangeRequests("all").then(function (reqRes) {
+            if (!reqRes.ok) return;
+            var allReqs = reqRes.requests || [];
+            var pendingReqs = allReqs.filter(function (r) { return r.status === "pending"; });
+            var historyReqs = allReqs.filter(function (r) { return r.status !== "pending"; }).slice(0, 10);
+
+            var pendingHtml = pendingReqs.length === 0
+              ? '<div class="empty-state"><p>No pending profile change requests.</p></div>'
+              : pendingReqs.map(function (pr) {
+                  return (
+                    '<div class="panel stack-3" style="margin-bottom:var(--space-3);">' +
+                    '<div class="cluster" style="justify-content:space-between;">' +
+                    '<strong>' + esc(pr.requestCode) + " · " + esc(pr.employeeName) + " (" + esc(pr.employeeCode) + ")</strong>" +
+                    '<span class="badge badge-pending">Pending approval</span>' +
+                    "</div>" +
+                    '<div class="type-caption">Submitted ' + esc(window.HPG_UI.formatIstTimestamp(pr.requestedAt)) + (pr.reason ? " · Note: " + esc(pr.reason) : "") + "</div>" +
+                    '<div class="grid-2">' +
+                    '<div class="panel panel-tint stack-1">' +
+                    '<div class="type-caption">Current profile</div>' +
+                    '<div><strong>Name:</strong> ' + esc(pr.oldName) + "</div>" +
+                    '<div><strong>Designation:</strong> ' + esc(pr.oldDesignation || "—") + "</div>" +
+                    '<div><strong>Phone:</strong> ' + esc(pr.oldPhone || "—") + "</div>" +
+                    '<div><strong>Mail ID:</strong> ' + esc(pr.oldEmail || "—") + "</div>" +
+                    '<div><strong>User ID:</strong> ' + esc(pr.oldUsername) + "</div>" +
+                    "</div>" +
+                    '<div class="panel panel-tint stack-1">' +
+                    '<div class="type-caption">Requested profile</div>' +
+                    '<div><strong>Name:</strong> ' + esc(pr.newName) + "</div>" +
+                    '<div><strong>Designation:</strong> ' + esc(pr.newDesignation || "—") + "</div>" +
+                    '<div><strong>Phone:</strong> ' + esc(pr.newPhone || "—") + "</div>" +
+                    '<div><strong>Mail ID:</strong> ' + esc(pr.newEmail || "—") + "</div>" +
+                    '<div><strong>User ID:</strong> ' + esc(pr.newUsername) + "</div>" +
+                    (pr.hasPasswordChange ? '<div><strong>Password:</strong> New password requested</div>' : "") +
+                    "</div>" +
+                    "</div>" +
+                    '<div class="cluster">' +
+                    '<button type="button" class="btn btn-primary" data-approve-pr="' + esc(pr.requestCode) + '">Approve change</button>' +
+                    '<button type="button" class="btn btn-danger" data-reject-pr="' + esc(pr.requestCode) + '">Reject</button>' +
+                    "</div>" +
+                    "</div>"
+                  );
+                }).join("");
+
+            var histHtml = "";
+            if (historyReqs.length > 0) {
+              var hRows = historyReqs.map(function (hr) {
+                var b = hr.status === "approved"
+                  ? '<span class="badge badge-confirmed">Approved</span>'
+                  : '<span class="badge badge-error">Rejected</span>';
+                return (
+                  "<tr>" +
+                  "<td><strong>" + esc(hr.requestCode) + "</strong></td>" +
+                  '<td data-label="Staff">' + esc(hr.employeeName) + " (" + esc(hr.employeeCode) + ")</td>" +
+                  '<td data-label="User ID">' + esc(hr.oldUsername) + " → " + esc(hr.newUsername) + "</td>" +
+                  '<td data-label="Decision">' + b + (hr.reviewComment ? '<div class="type-caption">' + esc(hr.reviewComment) + "</div>" : "") + "</td>" +
+                  "</tr>"
+                );
+              }).join("");
+              histHtml =
+                '<div class="ledger-wrap" style="margin-top:var(--space-4);"><table class="ledger ledger-responsive">' +
+                '<caption class="ledger-caption">Recent profile decisions</caption>' +
+                "<thead><tr><th>Code</th><th>Staff</th><th>User ID</th><th>Decision</th></tr></thead>" +
+                "<tbody>" + hRows + "</tbody></table></div>";
+            }
+
+            profReqSec.innerHTML =
+              '<div class="section-header">' +
+              '<h2 id="profile-requests-heading">Profile change requests' + (pendingReqs.length > 0 ? " (" + pendingReqs.length + " pending)" : "") + "</h2>" +
+              "<p>Non-admin staff profile, User ID, and password changes take effect only after Admin approval.</p>" +
+              "</div>" +
+              pendingHtml +
+              histHtml;
+
+            profReqSec.querySelectorAll("[data-approve-pr]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var code = btn.getAttribute("data-approve-pr");
+                window.HPG_API.approveProfileChangeRequest(code, "").then(function (apRes) {
+                  if (!apRes.ok) {
+                    window.HPG_UI.showToast(apRes.error || "Could not approve profile change.", true);
+                    return;
+                  }
+                  window.HPG_UI.showToast("Approved profile change " + code + ".", false);
+                  renderProfileRequests();
+                  renderTable();
+                });
+              });
+            });
+
+            profReqSec.querySelectorAll("[data-reject-pr]").forEach(function (btn) {
+              btn.addEventListener("click", function () {
+                var code = btn.getAttribute("data-reject-pr");
+                window.HPG_API.rejectProfileChangeRequest(code, "Rejected by admin").then(function (rjRes) {
+                  if (!rjRes.ok) {
+                    window.HPG_UI.showToast(rjRes.error || "Could not reject profile change.", true);
+                    return;
+                  }
+                  window.HPG_UI.showToast("Rejected profile change " + code + ".", false);
+                  renderProfileRequests();
+                });
+              });
+            });
+          });
+        }
+        renderProfileRequests();
 
         var kioskSec = document.getElementById("kiosk-devices-section");
         function renderKiosks() {

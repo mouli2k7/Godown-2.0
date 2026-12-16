@@ -6,6 +6,18 @@ const { insertAuditLog } = require("../services/auditService");
 const { deleteUserSessions } = require("../services/sessionService");
 const { toSafeUser, SAFE_USER_SELECT_COLS, findUserByParam } = require("../services/userService");
 const { getIstDateString, formatDateOnly } = require("../utils/dateIst");
+const {
+  loadAllProfileDetails,
+  loadUserProfileDetails,
+  upsertUserProfileDetails,
+  buildEmployeeProfilePayload
+} = require("../services/profileService");
+
+function isValidEmail(val) {
+  const s = String(val || "").trim();
+  if (!s) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+}
 
 const BCRYPT_ROUNDS = 10;
 
@@ -26,7 +38,7 @@ async function generateNextEmployeeCode(client) {
   return `EMP-${String(maxNum + 1).padStart(3, "0")}`;
 }
 
-function createUsersRouter({ pool }) {
+function createUsersRouter({ pool, config = {} }) {
   const router = express.Router();
 
   router.use(requireRole("admin"));
@@ -38,7 +50,30 @@ function createUsersRouter({ pool }) {
          FROM users
          ORDER BY id ASC`
       );
-      return res.json({ employees: result.rows.map(toSafeUser) });
+      const detailsMap = await loadAllProfileDetails(pool);
+      const employees = result.rows.map((row) => {
+        const extra = detailsMap.get(Number(row.id)) || {};
+        return buildEmployeeProfilePayload(row, extra, config, { includePassword: false });
+      });
+      return res.json({ employees });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get("/credentials", async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        `SELECT ${SAFE_USER_SELECT_COLS}
+         FROM users
+         ORDER BY id ASC`
+      );
+      const detailsMap = await loadAllProfileDetails(pool);
+      const employees = result.rows.map((row) => {
+        const extra = detailsMap.get(Number(row.id)) || {};
+        return buildEmployeeProfilePayload(row, extra, config, { includePassword: true });
+      });
+      return res.json({ employees });
     } catch (err) {
       return next(err);
     }
@@ -50,11 +85,16 @@ function createUsersRouter({ pool }) {
     const password = String(req.body.password || "");
     const role = String(req.body.role || "").trim();
     const phone = String(req.body.phone || "").trim();
+    const email = req.body.email !== undefined ? String(req.body.email || "").trim() : "";
+    const designation = req.body.designation !== undefined ? String(req.body.designation || "").trim() : "";
     const active = req.body.active !== false;
     const joinedDate = req.body.joinedDate ? String(req.body.joinedDate).trim() : getIstDateString();
 
     if (!name) {
       return res.status(400).json({ error: "Enter the employee full name." });
+    }
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: "Enter a valid mail ID." });
     }
     if (!username || username.length < 3 || /\s/.test(username)) {
       return res.status(400).json({ error: "Enter a username (at least 3 characters, no spaces)." });
@@ -104,7 +144,15 @@ function createUsersRouter({ pool }) {
       });
 
       await client.query("COMMIT");
-      return res.status(201).json({ employee: toSafeUser(created) });
+      const savedExtra = await upsertUserProfileDetails(
+        pool,
+        created.id,
+        { email, designation, plainPassword: password },
+        config
+      );
+      return res.status(201).json({
+        employee: buildEmployeeProfilePayload(created, savedExtra, config, { includePassword: false })
+      });
     } catch (err) {
       await client.query("ROLLBACK");
       return next(err);
@@ -130,6 +178,10 @@ function createUsersRouter({ pool }) {
         : current.username;
       const nextRole = req.body.role !== undefined ? String(req.body.role).trim() : current.role;
       const nextPhone = req.body.phone !== undefined ? String(req.body.phone).trim() : (current.phone || "");
+      const hasEmailField = req.body.email !== undefined;
+      const hasDesignationField = req.body.designation !== undefined;
+      const nextEmail = hasEmailField ? String(req.body.email || "").trim() : undefined;
+      const nextDesignation = hasDesignationField ? String(req.body.designation || "").trim() : undefined;
       const nextActive = typeof req.body.active === "boolean" ? req.body.active : current.active;
       const nextPassword = req.body.password !== undefined ? String(req.body.password) : "";
       const currentJoined = formatDateOnly(current.joined_date || current.created_at);
@@ -138,6 +190,10 @@ function createUsersRouter({ pool }) {
       if (!nextName) {
         await client.query("ROLLBACK");
         return res.status(400).json({ error: "Enter the employee full name." });
+      }
+      if (hasEmailField && !isValidEmail(nextEmail)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a valid mail ID." });
       }
       if (!nextUsername || nextUsername.length < 3 || /\s/.test(nextUsername)) {
         await client.query("ROLLBACK");
@@ -239,7 +295,17 @@ function createUsersRouter({ pool }) {
       }
 
       await client.query("COMMIT");
-      return res.json({ employee: toSafeUser(updated) });
+      const extraFields = {};
+      if (hasEmailField) extraFields.email = nextEmail;
+      if (hasDesignationField) extraFields.designation = nextDesignation;
+      if (nextPassword) extraFields.plainPassword = nextPassword;
+      const savedExtra =
+        hasEmailField || hasDesignationField || nextPassword
+          ? await upsertUserProfileDetails(pool, updated.id, extraFields, config)
+          : await loadUserProfileDetails(pool, updated.id);
+      return res.json({
+        employee: buildEmployeeProfilePayload(updated, savedExtra, config, { includePassword: false })
+      });
     } catch (err) {
       await client.query("ROLLBACK");
       return next(err);

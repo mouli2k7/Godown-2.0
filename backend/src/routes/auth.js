@@ -1,10 +1,11 @@
 const crypto = require("crypto");
 const express = require("express");
 const bcrypt = require("bcryptjs");
-const { createSession, deleteSession, hashSessionToken } = require("../services/sessionService");
+const { createSession, deleteSession, hashSessionToken, setPortalSwitch, clearPortalSwitch, createPortalTabSession, clearPortalTabSession } = require("../services/sessionService");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { issueCsrfCookie } = require("../middleware/security");
-const { toSafeUser, makeInitials, USER_SELECT_COLS } = require("../services/userService");
+const { toSafeUser, makeInitials, findUserByParam, USER_SELECT_COLS } = require("../services/userService");
+const { ensureCredentialOnLogin } = require("../services/profileService");
 const { insertAuditLog } = require("../services/auditService");
 const { encryptAesGcm, decryptAesGcm } = require("../utils/cryptoBox");
 const {
@@ -113,6 +114,8 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
           error: "This account is inactive. Ask the administrator to reactivate it."
         });
       }
+
+      await ensureCredentialOnLogin(pool, userRow, password, config);
 
       const totpState = userRow.role === "admin" ? await loadUserTotpState(pool, userRow.id) : null;
       if (totpState && totpState.totp_enabled) {
@@ -590,8 +593,120 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
     }
   });
 
+  router.post("/impersonate", requireAuth, async (req, res, next) => {
+    try {
+      const realAdmin =
+        req.user.impersonatedBy && req.user.impersonatedBy.role === "admin"
+          ? req.user.impersonatedBy
+          : req.user.role === "admin"
+            ? req.user
+            : null;
+      if (!realAdmin) {
+        return res.status(403).json({ error: "Only the administrator can enter another staff portal." });
+      }
+
+      const rawToken = req.cookies ? req.cookies[config.cookieName] : null;
+      if (!rawToken) {
+        return res.status(401).json({ error: "Active session cookie is required." });
+      }
+
+      const targetParam = req.body.targetUserId || req.body.employeeId || req.body.userId || "";
+      const target = await findUserByParam(pool, targetParam);
+      if (!target) {
+        return res.status(404).json({ error: "Target staff account was not found." });
+      }
+      if (!target.active) {
+        return res.status(400).json({ error: "Cannot open portal for an inactive account." });
+      }
+
+      const tabScoped = req.body.tabScoped === true;
+
+      if (Number(target.id) === Number(realAdmin.id)) {
+        if (!tabScoped) {
+          await clearPortalSwitch(pool, rawToken, config.sessionSecret);
+        }
+        await insertAuditLog(pool, {
+          actor: realAdmin,
+          action: "portal_exited",
+          entity: realAdmin.employeeCode,
+          oldValue: req.user.employeeCode || "Staff portal",
+          newValue: realAdmin.employeeCode,
+          summary: `Administrator ${realAdmin.name} returned to Admin portal.`
+        });
+        return res.json({ user: toSafeUser(target) });
+      }
+
+      let portalToken = "";
+      if (tabScoped) {
+        const createdTab = await createPortalTabSession(pool, rawToken, config.sessionSecret, realAdmin.id, target.id);
+        portalToken = createdTab.portalToken;
+      } else {
+        await setPortalSwitch(pool, rawToken, config.sessionSecret, realAdmin.id, target.id);
+      }
+
+      await insertAuditLog(pool, {
+        actor: realAdmin,
+        action: "portal_entered",
+        entity: target.employee_code,
+        oldValue: realAdmin.employeeCode,
+        newValue: `${target.name} (${target.employee_code}, ${target.role})`,
+        summary: `Administrator ${realAdmin.name} opened ${target.name} (${target.employee_code}) portal.`
+      });
+
+      return res.json({
+        ...(portalToken ? { portalToken } : {}),
+        user: {
+          ...toSafeUser(target),
+          impersonatedBy: {
+            id: realAdmin.id,
+            dbId: realAdmin.id,
+            employeeCode: realAdmin.employeeCode,
+            name: realAdmin.name,
+            username: realAdmin.username,
+            role: realAdmin.role,
+            ...(tabScoped ? { portalTabScoped: true } : {})
+          }
+        }
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post("/stop-impersonate", requireAuth, async (req, res, next) => {
+    try {
+      const realAdmin = req.user.impersonatedBy;
+      const rawToken = req.cookies ? req.cookies[config.cookieName] : null;
+      const rawPortalToken = req.get("x-portal-token") || req.body.portalToken || "";
+      if (!realAdmin || !rawToken) {
+        return res.json({ user: toSafeUser(req.user) });
+      }
+      if (rawPortalToken) {
+        await clearPortalTabSession(pool, rawPortalToken, config.sessionSecret);
+      } else {
+        await clearPortalSwitch(pool, rawToken, config.sessionSecret);
+      }
+      const adminRow = await findUserByParam(pool, realAdmin.id);
+      await insertAuditLog(pool, {
+        actor: realAdmin,
+        action: "portal_exited",
+        entity: req.user.employeeCode || realAdmin.employeeCode,
+        oldValue: `${req.user.name} (${req.user.employeeCode})`,
+        newValue: realAdmin.employeeCode,
+        summary: `Administrator ${realAdmin.name} returned to Admin portal from ${req.user.name}.`
+      });
+      return res.json({ user: adminRow ? toSafeUser(adminRow) : realAdmin });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   router.get("/me", requireAuth, (req, res) => {
-    return res.json({ user: toSafeUser(req.user) });
+    const payload = { ...toSafeUser(req.user) };
+    if (req.user.impersonatedBy) {
+      payload.impersonatedBy = req.user.impersonatedBy;
+    }
+    return res.json({ user: payload });
   });
 
   return router;

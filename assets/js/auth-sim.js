@@ -222,8 +222,39 @@
             signedInUser: signedIn,
             effectiveUser: signedIn,
             effectiveRole: signedIn.role,
-            isRoleSwitched: false
+            isRoleSwitched: Boolean(signedIn.impersonatedBy)
           };
+        }
+
+        var portalEmpId = window.HPG_API.getPortalOverride();
+        if (portalEmpId && signedIn.role === "admin" && portalEmpId !== signedIn.id) {
+          return window.HPG_API.getEmployeeById(portalEmpId).then(function (portalUser) {
+            if (portalUser && portalUser.active) {
+              var imp = Object.assign({}, portalUser, {
+                impersonatedBy: {
+                  id: signedIn.id,
+                  employeeCode: signedIn.employeeCode || signedIn.id,
+                  name: signedIn.name,
+                  username: signedIn.username,
+                  role: "admin"
+                }
+              });
+              return {
+                isSignedIn: true,
+                signedInUser: signedIn,
+                effectiveUser: imp,
+                effectiveRole: portalUser.role,
+                isRoleSwitched: true
+              };
+            }
+            return {
+              isSignedIn: true,
+              signedInUser: signedIn,
+              effectiveUser: signedIn,
+              effectiveRole: signedIn.role,
+              isRoleSwitched: false
+            };
+          });
         }
 
         var overrideRole = window.HPG_API.getRoleOverride();

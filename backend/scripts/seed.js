@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const { getConfig } = require("../src/config");
 const { createPool } = require("../src/db");
 const { insertAuditLog } = require("../src/services/auditService");
+const { upsertUserProfileDetails } = require("../src/services/profileService");
 
 async function seedAdmin(pool, options = {}) {
   const name = String(options.name || process.env.ADMIN_NAME || "Dealership Admin").trim();
@@ -52,6 +53,15 @@ async function seedAdmin(pool, options = {}) {
     });
 
     await client.query("COMMIT");
+    const cfg = getConfig();
+    if (cfg.biometricKey || cfg.sessionSecret) {
+      await upsertUserProfileDetails(
+        pool,
+        admin.id,
+        { designation: "Owner / Administrator", plainPassword: password },
+        cfg
+      );
+    }
     return { created: true, admin };
   } catch (err) {
     await client.query("ROLLBACK");

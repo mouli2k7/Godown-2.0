@@ -55,7 +55,8 @@ function attachSessionUser({ pool, sessionSecret, cookieName }) {
   return async function sessionMiddleware(req, res, next) {
     try {
       const token = req.cookies ? req.cookies[cookieName] : null;
-      req.user = token ? await findSessionUser(pool, token, sessionSecret) : null;
+      const portalToken = req.get("x-portal-token") || "";
+      req.user = token ? await findSessionUser(pool, token, sessionSecret, portalToken) : null;
       next();
     } catch (err) {
       next(err);

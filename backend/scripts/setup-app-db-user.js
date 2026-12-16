@@ -63,15 +63,19 @@ async function configureRestrictedAppRole(pool, { username, password }) {
       "incoming_stock",
       "planning_settings",
       "trusted_kiosk_devices",
-      "totp_recovery_codes"
+      "totp_recovery_codes",
+      "user_profile_details",
+      "profile_change_requests"
     ];
     for (const tbl of mutableNoDeleteTables) {
       await client.query(`GRANT SELECT, INSERT, UPDATE ON TABLE ${tbl} TO "${roleName}"`);
     }
 
-    // Sessions & MFA challenge tables need DELETE for logout / user deactivation / completed 2FA login
+    // Sessions, MFA challenges & Admin portal switch tables need DELETE for logout / user deactivation / exit portal
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE sessions TO "${roleName}"`);
     await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE mfa_challenges TO "${roleName}"`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE session_portal_switches TO "${roleName}"`);
+    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE portal_tab_sessions TO "${roleName}"`);
 
     // Migration metadata read-only
     await client.query(`GRANT SELECT ON TABLE schema_migrations TO "${roleName}"`);

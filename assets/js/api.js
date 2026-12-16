@@ -20,12 +20,72 @@
     incomingStock: "hpg_incoming_stock",
     planningSettings: "hpg_planning_settings",
     session: "hpg_session",
-    roleOverride: "hpg_role_override"
+    roleOverride: "hpg_role_override",
+    profileRequests: "hpg_profile_requests",
+    portalOverride: "hpg_portal_override"
   };
 
   var FINGER_POSITIONS = ["thumb", "index", "middle"];
   var REPEAT_WINDOW_MS = 60 * 1000;
   var memoryStore = {};
+  var tabPortalMemory = "";
+
+  function getTabPortalToken() {
+    if (tabPortalMemory) return tabPortalMemory;
+    try {
+      return (typeof window !== "undefined" && window.sessionStorage && window.sessionStorage.getItem("hpg_portal_token")) || "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function setTabPortalToken(token) {
+    var clean = String(token || "").trim();
+    tabPortalMemory = clean;
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage) {
+        if (clean) window.sessionStorage.setItem("hpg_portal_token", clean);
+        else window.sessionStorage.removeItem("hpg_portal_token");
+      }
+    } catch (err) {
+      // Ignore storage errors
+    }
+  }
+
+  function readSessionProto(key) {
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage) {
+        var raw = window.sessionStorage.getItem(key);
+        if (raw) return JSON.parse(raw);
+      }
+    } catch (err) {
+      // Ignore storage errors
+    }
+    return readStorage(key);
+  }
+
+  function writeSessionProto(key, val) {
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage) {
+        window.sessionStorage.setItem(key, JSON.stringify(val));
+        return;
+      }
+    } catch (err) {
+      // Ignore storage errors
+    }
+    writeStorage(key, val);
+  }
+
+  function removeSessionProto(key) {
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage) {
+        window.sessionStorage.removeItem(key);
+      }
+    } catch (err) {
+      // Ignore storage errors
+    }
+    removeStorage(key);
+  }
 
   function isServerMode() {
     if (typeof window === "undefined" || !window.location) return false;
@@ -82,6 +142,7 @@
     if (readStorage(KEYS.pendingOrders) === undefined) writeStorage(KEYS.pendingOrders, seed.pendingOrders || []);
     if (readStorage(KEYS.incomingStock) === undefined) writeStorage(KEYS.incomingStock, seed.incomingStock || []);
     if (readStorage(KEYS.planningSettings) === undefined) writeStorage(KEYS.planningSettings, seed.planningSettings || { safetyBufferFull: 0 });
+    if (readStorage(KEYS.profileRequests) === undefined) writeStorage(KEYS.profileRequests, []);
   }
 
   function computeProtoStockBalances(entries) {
@@ -299,6 +360,10 @@
     var prep = isMutation ? ensureCsrfToken() : Promise.resolve("");
     return prep.then(function (csrfToken) {
       var headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+      var portalToken = getTabPortalToken();
+      if (portalToken) {
+        headers["X-Portal-Token"] = portalToken;
+      }
       if (isMutation && csrfToken) {
         headers["X-CSRF-Token"] = csrfToken;
       }
@@ -402,15 +467,20 @@
         return Promise.resolve({ ok: false, error: "Passcode is incorrect. Sample accounts use 1234." });
       }
       removeStorage(KEYS.roleOverride);
+      removeStorage(KEYS.portalOverride);
       writeStorage(KEYS.session, { employeeId: found.id, signedOut: false });
       return Promise.resolve({ ok: true, employee: clone(found) });
     },
 
     logout: function () {
       if (isServerMode()) {
-        return apiFetch("/api/auth/logout", { method: "POST" }).then(function () { return true; });
+        return apiFetch("/api/auth/logout", { method: "POST" }).then(function () {
+          setTabPortalToken("");
+          return true;
+        });
       }
       removeStorage(KEYS.roleOverride);
+      removeSessionProto(KEYS.portalOverride);
       writeStorage(KEYS.session, { employeeId: null, signedOut: true });
       return Promise.resolve(true);
     },
@@ -524,6 +594,8 @@
         username: cleanUsername,
         initials: makeInitials(cleanName),
         role: role,
+        designation: String(input.designation || "").trim(),
+        email: String(input.email || "").trim(),
         phone: cleanPhone,
         passcode: input.password || "1234",
         active: active,
@@ -603,6 +675,8 @@
         username: nextUsername,
         initials: makeInitials(nextName),
         role: nextRole,
+        designation: input.designation !== undefined ? String(input.designation || "").trim() : (current.designation || ""),
+        email: input.email !== undefined ? String(input.email || "").trim() : (current.email || ""),
         phone: nextPhone,
         passcode: input.password || current.passcode || "1234",
         active: nextActive,
@@ -689,6 +763,30 @@
       });
     },
 
+    getEmployeeCredentials: function () {
+      if (isServerMode()) {
+        return apiFetch("/api/users/credentials", { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load credentials." };
+          return { ok: true, employees: res.data.employees || [] };
+        });
+      }
+      ensureSeeded();
+      return this.getEmployees().then(function (list) {
+        return {
+          ok: true,
+          employees: list.map(function (e) {
+            return Object.assign({}, e, {
+              designation: e.designation || roleLabel(e.role),
+              rawDesignation: e.designation || "",
+              email: e.email || "",
+              loginPassword: e.passcode || "1234",
+              hasStoredPassword: true
+            });
+          })
+        };
+      });
+    },
+
     getEmployeeProfile: function (id) {
       if (isServerMode()) {
         return apiFetch("/api/employees/" + encodeURIComponent(id) + "/profile", { method: "GET" }).then(function (res) {
@@ -703,15 +801,206 @@
         var attendance = (readStorage(KEYS.attendance) || []).filter(function (a) {
           return a.employeeCode === emp.id;
         });
+        var reqs = (readStorage(KEYS.profileRequests) || []).filter(function (r) {
+          return r.employeeCode === emp.id;
+        });
+        var enriched = Object.assign({}, emp, {
+          designation: emp.designation || roleLabel(emp.role),
+          rawDesignation: emp.designation || "",
+          email: emp.email || "",
+          loginPassword: emp.passcode || "1234",
+          hasStoredPassword: true
+        });
         return {
           ok: true,
           data: {
-            employee: emp,
+            employee: enriched,
             fingers: formatFingerListFromArray(fingers[emp.id] || []),
+            profileRequests: reqs,
+            pendingProfileRequest: reqs.filter(function (r) { return r.status === "pending"; })[0] || null,
             recentAttendance: attendance
           }
         };
       });
+    },
+
+    updateEmployeeProfile: function (id, payload) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/" + encodeURIComponent(id) + "/profile", {
+          method: "PUT",
+          body: JSON.stringify(payload || {})
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not update profile." };
+          return { ok: true, employee: res.data.employee };
+        });
+      }
+      return this.updateEmployee(id, payload);
+    },
+
+    submitProfileChangeRequest: function (id, payload) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/" + encodeURIComponent(id) + "/profile-requests", {
+          method: "POST",
+          body: JSON.stringify(payload || {})
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not submit profile change request." };
+          return { ok: true, request: res.data.request };
+        });
+      }
+      ensureSeeded();
+      return this.getEmployeeById(id).then(function (emp) {
+        if (!emp) return { ok: false, error: "Employee profile was not found." };
+        var reqs = readStorage(KEYS.profileRequests) || [];
+        var hasPending = reqs.some(function (r) { return r.employeeCode === emp.id && r.status === "pending"; });
+        if (hasPending) return { ok: false, error: "A profile change request is already pending admin approval for this account." };
+        var nextReq = {
+          id: reqs.length + 1,
+          requestCode: "PCR-" + String(reqs.length + 1).padStart(4, "0"),
+          userId: emp.id,
+          employeeCode: emp.id,
+          employeeName: emp.name,
+          role: emp.role,
+          status: "pending",
+          oldName: emp.name,
+          oldDesignation: emp.designation || roleLabel(emp.role),
+          oldPhone: emp.phone || "",
+          oldEmail: emp.email || "",
+          oldUsername: emp.username || "",
+          newName: String(payload.name !== undefined ? payload.name : emp.name).trim(),
+          newDesignation: String(payload.designation !== undefined ? payload.designation : (emp.designation || roleLabel(emp.role))).trim(),
+          newPhone: String(payload.phone !== undefined ? payload.phone : (emp.phone || "")).trim(),
+          newEmail: String(payload.email !== undefined ? payload.email : (emp.email || "")).trim(),
+          newUsername: String(payload.username !== undefined ? payload.username : (emp.username || "")).trim().toLowerCase(),
+          newPassword: payload.password ? String(payload.password) : "",
+          hasPasswordChange: Boolean(payload.password),
+          reason: String(payload.reason || "").trim(),
+          requestedAt: nowIsoIst(),
+          reviewedByName: "",
+          reviewedAt: null,
+          reviewComment: ""
+        };
+        reqs.unshift(nextReq);
+        writeStorage(KEYS.profileRequests, reqs);
+        return { ok: true, request: nextReq };
+      });
+    },
+
+    getProfileChangeRequests: function (status) {
+      if (isServerMode()) {
+        var qs = status && status !== "all" ? "?status=" + encodeURIComponent(status) : "";
+        return apiFetch("/api/employees/profile-requests" + qs, { method: "GET" }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not load profile requests." };
+          return { ok: true, requests: res.data.requests || [] };
+        });
+      }
+      ensureSeeded();
+      var list = readStorage(KEYS.profileRequests) || [];
+      if (status && status !== "all") {
+        list = list.filter(function (r) { return r.status === status; });
+      }
+      return Promise.resolve({ ok: true, requests: clone(list) });
+    },
+
+    approveProfileChangeRequest: function (reqId, comment) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/profile-requests/" + encodeURIComponent(reqId) + "/approve", {
+          method: "POST",
+          body: JSON.stringify({ comment: comment || "" })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not approve request." };
+          return { ok: true, request: res.data.request, employee: res.data.employee };
+        });
+      }
+      ensureSeeded();
+      var reqs = readStorage(KEYS.profileRequests) || [];
+      var targetReq = reqs.filter(function (r) { return String(r.id) === String(reqId) || r.requestCode === reqId; })[0];
+      if (!targetReq || targetReq.status !== "pending") return Promise.resolve({ ok: false, error: "Pending request not found." });
+      var list = readStorage(KEYS.employees) || [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].id === targetReq.employeeCode) {
+          list[i].name = targetReq.newName;
+          list[i].designation = targetReq.newDesignation;
+          list[i].phone = targetReq.newPhone;
+          list[i].email = targetReq.newEmail;
+          list[i].username = targetReq.newUsername;
+          if (targetReq.hasPasswordChange && targetReq.newPassword) {
+            list[i].passcode = targetReq.newPassword;
+          }
+          break;
+        }
+      }
+      targetReq.status = "approved";
+      targetReq.reviewedByName = "Admin";
+      targetReq.reviewedAt = nowIsoIst();
+      targetReq.reviewComment = comment || "";
+      writeStorage(KEYS.employees, list);
+      writeStorage(KEYS.profileRequests, reqs);
+      return Promise.resolve({ ok: true, request: clone(targetReq) });
+    },
+
+    rejectProfileChangeRequest: function (reqId, comment) {
+      if (isServerMode()) {
+        return apiFetch("/api/employees/profile-requests/" + encodeURIComponent(reqId) + "/reject", {
+          method: "POST",
+          body: JSON.stringify({ comment: comment || "" })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not reject request." };
+          return { ok: true, request: res.data.request };
+        });
+      }
+      ensureSeeded();
+      var reqs = readStorage(KEYS.profileRequests) || [];
+      var targetReq = reqs.filter(function (r) { return String(r.id) === String(reqId) || r.requestCode === reqId; })[0];
+      if (!targetReq || targetReq.status !== "pending") return Promise.resolve({ ok: false, error: "Pending request not found." });
+      targetReq.status = "rejected";
+      targetReq.reviewedByName = "Admin";
+      targetReq.reviewedAt = nowIsoIst();
+      targetReq.reviewComment = comment || "";
+      writeStorage(KEYS.profileRequests, reqs);
+      return Promise.resolve({ ok: true, request: clone(targetReq) });
+    },
+
+    impersonateUser: function (targetUserId, options) {
+      if (isServerMode()) {
+        return apiFetch("/api/auth/impersonate", {
+          method: "POST",
+          body: JSON.stringify({
+            targetUserId: targetUserId,
+            tabScoped: Boolean(options && options.tabScoped)
+          })
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not open staff portal." };
+          if (res.data.portalToken) {
+            setTabPortalToken(res.data.portalToken);
+          }
+          return { ok: true, user: res.data.user, portalToken: res.data.portalToken || "" };
+        });
+      }
+      return this.getEmployeeById(targetUserId).then(function (emp) {
+        if (!emp || !emp.active) return { ok: false, error: "Active staff account was not found." };
+        writeSessionProto(KEYS.portalOverride, emp.id);
+        return { ok: true, user: emp };
+      });
+    },
+
+    stopImpersonating: function () {
+      if (isServerMode()) {
+        var tok = getTabPortalToken();
+        return apiFetch("/api/auth/stop-impersonate", {
+          method: "POST",
+          body: JSON.stringify(tok ? { portalToken: tok } : {})
+        }).then(function (res) {
+          if (!res.ok) return { ok: false, status: res.status, error: res.data.error || "Could not return to Admin portal." };
+          setTabPortalToken("");
+          return { ok: true, user: res.data.user };
+        });
+      }
+      removeSessionProto(KEYS.portalOverride);
+      return Promise.resolve({ ok: true });
+    },
+
+    getPortalOverride: function () {
+      return isServerMode() ? null : (readSessionProto(KEYS.portalOverride) || null);
     },
 
     getEmployeeFingers: function (id) {
@@ -2343,6 +2632,8 @@
       writeStorage(KEYS.incomingStock, seed.incomingStock || []);
       writeStorage(KEYS.planningSettings, seed.planningSettings || { safetyBufferFull: 0 });
       removeStorage(KEYS.roleOverride);
+      removeStorage(KEYS.portalOverride);
+      writeStorage(KEYS.profileRequests, []);
       writeStorage(KEYS.session, { employeeId: "EMP-001", signedOut: false });
       return Promise.resolve(true);
     }
