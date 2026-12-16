@@ -243,6 +243,13 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
           }
         }
 
+        const auditActor = {
+          id: Number(userRow.id),
+          name: userRow.name,
+          username: userRow.username,
+          role: userRow.role
+        };
+
         if (!verified) {
           const nextFailures = Number(userRow.totp_failed_attempts || 0) + 1;
           const lockedUntil =
@@ -260,7 +267,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
 
           if (lockedUntil) {
             await insertAuditLog(client, {
-              actor: toSafeUser(userRow),
+              actor: auditActor,
               action: "admin_2fa_lockout",
               entity: userRow.employee_code,
               oldValue: `${userRow.totp_failed_attempts || 0} failed attempts`,
@@ -297,7 +304,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
         await client.query("DELETE FROM mfa_challenges WHERE challenge_hash = $1", [challengeHash]);
 
         await insertAuditLog(client, {
-          actor: toSafeUser(userRow),
+          actor: auditActor,
           action: usedRecoveryId !== null ? "admin_2fa_recovery_used" : "admin_2fa_verified",
           entity: userRow.employee_code,
           oldValue: "Password verified",
