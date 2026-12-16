@@ -1,5 +1,6 @@
 const { insertAuditLog } = require("./auditService");
 const { getIstDateString, formatDateOnly, getIstDayUtcBounds } = require("../utils/dateIst");
+const { parsePagination } = require("../utils/pagination");
 
 function isUnsupportedMockSqlError(err) {
   return /(unsupported query|unhandled.*sql)/i.test(String(err && err.message));
@@ -763,63 +764,168 @@ async function acquireAdvisoryLock(client, lockKey) {
 }
 
 async function listLedgerEntries(pool, filters = {}) {
-  const [ledgerRes, userMap, balances] = await Promise.all([
-    pool.query(
+  const { limit, offset } = parsePagination(filters, { defaultLimit: 200, maxLimit: 500 });
+  const [userMap, balances] = await Promise.all([
+    loadUserMap(pool),
+    computeBalances(pool)
+  ]);
+
+  let rows = null;
+  let hasMore = false;
+
+  try {
+    const where = [];
+    const params = [];
+
+    if (filters.movementType && filters.movementType !== "all") {
+      params.push(String(filters.movementType).trim());
+      where.push(`movement_type = $${params.length}`);
+    }
+    if (filters.cylinderStatus && filters.cylinderStatus !== "all") {
+      params.push(String(filters.cylinderStatus).trim());
+      where.push(`(cylinder_status = $${params.length} OR from_category = $${params.length} OR to_category = $${params.length})`);
+    }
+    if (filters.employeeId && filters.employeeId !== "all") {
+      const target = String(filters.employeeId).trim().toLowerCase();
+      let matchedUserId = null;
+      for (const u of userMap.values()) {
+        if (String(u.id) === target || (u.employee_code && u.employee_code.toLowerCase() === target)) {
+          matchedUserId = Number(u.id);
+          break;
+        }
+      }
+      if (matchedUserId === null) {
+        rows = [];
+      } else {
+        params.push(matchedUserId);
+        where.push(`related_employee_id = $${params.length}`);
+      }
+    }
+    if (filters.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateFrom).trim())) {
+      params.push(getIstDayUtcBounds(String(filters.dateFrom).trim()).startIso);
+      where.push(`occurred_at >= $${params.length}::timestamptz`);
+    }
+    if (filters.dateTo && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateTo).trim())) {
+      params.push(getIstDayUtcBounds(String(filters.dateTo).trim()).endIso);
+      where.push(`occurred_at < $${params.length}::timestamptz`);
+    }
+    if (filters.search) {
+      const q = String(filters.search).trim().toLowerCase();
+      const matchedEmpIds = [];
+      for (const u of userMap.values()) {
+        if (
+          (u.name && u.name.toLowerCase().includes(q)) ||
+          (u.employee_code && u.employee_code.toLowerCase().includes(q))
+        ) {
+          matchedEmpIds.push(Number(u.id));
+        }
+      }
+      const matchedMovementTypes = Object.entries(MOVEMENT_RULES)
+        .filter(([, rule]) => rule.label.toLowerCase().includes(q))
+        .map(([k]) => k);
+      const orParts = [
+        `LOWER(COALESCE(transaction_id, '')) LIKE $${params.length + 1}`,
+        `LOWER(COALESCE(cylinder_status, '')) LIKE $${params.length + 1}`,
+        `LOWER(COALESCE(audit_ref, '')) LIKE $${params.length + 1}`,
+        `LOWER(COALESCE(notes, '')) LIKE $${params.length + 1}`
+      ];
+      params.push(`%${q}%`);
+      if (matchedEmpIds.length > 0) {
+        params.push(matchedEmpIds);
+        orParts.push(`related_employee_id = ANY($${params.length}::int[])`);
+        orParts.push(`recorded_by = ANY($${params.length}::int[])`);
+      }
+      if (matchedMovementTypes.length > 0) {
+        params.push(matchedMovementTypes);
+        orParts.push(`movement_type = ANY($${params.length}::text[])`);
+      }
+      where.push(`(${orParts.join(" OR ")})`);
+    }
+
+    if (rows === null) {
+      const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      params.push(limit + 1);
+      const limitParam = `$${params.length}`;
+      params.push(offset);
+      const offsetParam = `$${params.length}`;
+      const ledgerRes = await pool.query(
+        `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                notes, created_at
+         FROM stock_ledger_entries
+         ${whereSql}
+         ORDER BY occurred_at DESC, id DESC
+         LIMIT ${limitParam} OFFSET ${offsetParam}`,
+        params
+      );
+      hasMore = ledgerRes.rows.length > limit;
+      rows = hasMore ? ledgerRes.rows.slice(0, limit) : ledgerRes.rows;
+    }
+  } catch (err) {
+    if (!isUnsupportedMockSqlError(err)) throw err;
+    rows = null;
+  }
+
+  let entries;
+  if (rows !== null) {
+    entries = rows.map((row) => formatLedgerRow(row, userMap));
+  } else {
+    const ledgerRes = await pool.query(
       `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
               quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
               recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
               notes, created_at
        FROM stock_ledger_entries
        ORDER BY occurred_at DESC, id DESC`
-    ),
-    loadUserMap(pool),
-    computeBalances(pool)
-  ]);
-
-  let entries = ledgerRes.rows.map((row) => formatLedgerRow(row, userMap));
-
-  if (filters.movementType && filters.movementType !== "all") {
-    entries = entries.filter((e) => e.movementType === filters.movementType);
-  }
-  if (filters.cylinderStatus && filters.cylinderStatus !== "all") {
-    entries = entries.filter(
-      (e) =>
-        e.cylinderStatus === filters.cylinderStatus ||
-        e.fromCategory === filters.cylinderStatus ||
-        e.toCategory === filters.cylinderStatus
     );
-  }
-  if (filters.employeeId && filters.employeeId !== "all") {
-    const target = String(filters.employeeId).trim().toLowerCase();
-    entries = entries.filter(
-      (e) =>
-        (e.relatedEmployeeId !== null && String(e.relatedEmployeeId) === target) ||
-        (e.relatedEmployeeCode && e.relatedEmployeeCode.toLowerCase() === target)
-    );
-  }
-  if (filters.dateFrom) {
-    entries = entries.filter((e) => e.occurredDateIst >= filters.dateFrom);
-  }
-  if (filters.dateTo) {
-    entries = entries.filter((e) => e.occurredDateIst <= filters.dateTo);
-  }
-  if (filters.search) {
-    const q = String(filters.search).trim().toLowerCase();
-    entries = entries.filter((e) => {
-      const hay = [
-        e.transactionId,
-        e.movementLabel,
-        e.cylinderStatus,
-        e.relatedEmployeeName || "",
-        e.relatedEmployeeCode || "",
-        e.recordedByName || "",
-        e.auditRef || "",
-        e.notes || ""
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
+    entries = ledgerRes.rows.map((row) => formatLedgerRow(row, userMap));
+
+    if (filters.movementType && filters.movementType !== "all") {
+      entries = entries.filter((e) => e.movementType === filters.movementType);
+    }
+    if (filters.cylinderStatus && filters.cylinderStatus !== "all") {
+      entries = entries.filter(
+        (e) =>
+          e.cylinderStatus === filters.cylinderStatus ||
+          e.fromCategory === filters.cylinderStatus ||
+          e.toCategory === filters.cylinderStatus
+      );
+    }
+    if (filters.employeeId && filters.employeeId !== "all") {
+      const target = String(filters.employeeId).trim().toLowerCase();
+      entries = entries.filter(
+        (e) =>
+          (e.relatedEmployeeId !== null && String(e.relatedEmployeeId) === target) ||
+          (e.relatedEmployeeCode && e.relatedEmployeeCode.toLowerCase() === target)
+      );
+    }
+    if (filters.dateFrom) {
+      entries = entries.filter((e) => e.occurredDateIst >= filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      entries = entries.filter((e) => e.occurredDateIst <= filters.dateTo);
+    }
+    if (filters.search) {
+      const q = String(filters.search).trim().toLowerCase();
+      entries = entries.filter((e) => {
+        const hay = [
+          e.transactionId,
+          e.movementLabel,
+          e.cylinderStatus,
+          e.relatedEmployeeName || "",
+          e.relatedEmployeeCode || "",
+          e.recordedByName || "",
+          e.auditRef || "",
+          e.notes || ""
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    hasMore = offset + limit < entries.length;
+    entries = entries.slice(offset, offset + limit);
   }
 
   const employees = Array.from(userMap.values())
@@ -831,7 +937,7 @@ async function listLedgerEntries(pool, filters = {}) {
       role: u.role
     }));
 
-  return { entries, balances, employees };
+  return { entries, balances, employees, limit, offset, hasMore };
 }
 
 async function recordLedgerMovement(pool, payload, actor) {

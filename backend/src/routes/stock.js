@@ -45,7 +45,9 @@ function createStockRouter({ pool }) {
         employeeId: req.query.employeeId,
         dateFrom: req.query.dateFrom,
         dateTo: req.query.dateTo,
-        search: req.query.search
+        search: req.query.search,
+        limit: req.query.limit,
+        offset: req.query.offset
       });
       return res.json(data);
     } catch (err) {

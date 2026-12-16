@@ -4,6 +4,7 @@ const { requireTrustedKiosk } = require("../middleware/kiosk");
 const { insertAuditLog } = require("../services/auditService");
 const { findUserByParam } = require("../services/userService");
 const { getIstDateString, formatIstDateTime, formatDateOnly } = require("../utils/dateIst");
+const { parsePagination } = require("../utils/pagination");
 const { isValidRole } = require("../permissions");
 
 const REPEAT_SCAN_WINDOW_MS = 60 * 1000;
@@ -123,6 +124,7 @@ function createAttendanceRouter({ pool, config, scannerAdapter }) {
       const requestedStatus = req.query.status ? String(req.query.status).trim() : "";
       const dateFrom = req.query.dateFrom ? String(req.query.dateFrom).trim() : "";
       const dateTo = req.query.dateTo ? String(req.query.dateTo).trim() : "";
+      const { limit, offset } = parsePagination(req.query, { defaultLimit: 200, maxLimit: 500 });
 
       if (!isAdmin) {
         if (
@@ -134,6 +136,86 @@ function createAttendanceRouter({ pool, config, scannerAdapter }) {
         }
         if (requestedCategory && requestedCategory !== "all" && requestedCategory !== req.user.role) {
           return res.status(403).json({ error: "You may only view your own attendance history." });
+        }
+      }
+
+      try {
+        const where = [];
+        const params = [];
+        if (!isAdmin) {
+          params.push(Number(req.user.id));
+          where.push(`ar.user_id = $${params.length}`);
+        } else {
+          if (requestedEmployee && requestedEmployee !== "all") {
+            params.push(requestedEmployee.toLowerCase());
+            where.push(`LOWER(u.employee_code) = $${params.length}`);
+          }
+          if (requestedCategory && requestedCategory !== "all") {
+            params.push(requestedCategory);
+            where.push(`u.role = $${params.length}`);
+          }
+        }
+        if (requestedStatus && requestedStatus !== "all") {
+          params.push(requestedStatus);
+          where.push(`ar.status = $${params.length}`);
+        }
+        if (dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+          params.push(dateFrom);
+          where.push(`ar.attendance_date >= $${params.length}::date`);
+        }
+        if (dateTo && /^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+          params.push(dateTo);
+          where.push(`ar.attendance_date <= $${params.length}::date`);
+        }
+        const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+        const rowParams = [...params, limit + 1, offset];
+        const limitParam = `$${rowParams.length - 1}`;
+        const offsetParam = `$${rowParams.length}`;
+
+        const [sumRes, pageRes] = await Promise.all([
+          pool.query(
+            `SELECT
+               COUNT(*) FILTER (WHERE ar.approval_status = 'pending')::int AS pending_count,
+               COUNT(*) FILTER (WHERE ar.approval_status = 'rejected')::int AS rejected_count,
+               COUNT(*) FILTER (WHERE ar.approval_status = 'approved' AND ar.status = 'present')::int AS present_count,
+               COUNT(*) FILTER (WHERE ar.approval_status = 'approved' AND ar.status = 'incomplete')::int AS incomplete_count,
+               COALESCE(SUM(ar.duration_minutes) FILTER (WHERE ar.approval_status = 'approved' AND ar.status = 'present' AND ar.duration_minutes >= 0), 0)::int AS total_approved_minutes,
+               COUNT(*)::int AS total_count
+             FROM attendance_records ar
+             JOIN users u ON u.id = ar.user_id
+             ${whereSql}`,
+            params
+          ),
+          pool.query(
+            `${ATTENDANCE_BASE_SELECT}
+             ${whereSql}
+             ORDER BY ar.attendance_date DESC, ar.check_in_at DESC
+             LIMIT ${limitParam} OFFSET ${offsetParam}`,
+            rowParams
+          )
+        ]);
+        const s = sumRes.rows[0];
+        if (s && Object.prototype.hasOwnProperty.call(s, "present_count")) {
+          const hasMore = pageRes.rows.length > limit;
+          const rows = hasMore ? pageRes.rows.slice(0, limit) : pageRes.rows;
+          return res.json({
+            records: rows.map(formatAttendanceRow),
+            summary: {
+              presentCount: Number(s.present_count || 0),
+              incompleteCount: Number(s.incomplete_count || 0),
+              pendingCount: Number(s.pending_count || 0),
+              rejectedCount: Number(s.rejected_count || 0),
+              totalApprovedMinutes: Number(s.total_approved_minutes || 0)
+            },
+            total: Number(s.total_count || 0),
+            limit,
+            offset,
+            hasMore
+          });
+        }
+      } catch (sqlErr) {
+        if (!/Unsupported query|Unhandled.*SQL/i.test(String(sqlErr && sqlErr.message))) {
+          throw sqlErr;
         }
       }
 
@@ -163,9 +245,14 @@ function createAttendanceRouter({ pool, config, scannerAdapter }) {
         return true;
       });
 
+      const sliced = filtered.slice(offset, offset + limit);
       return res.json({
-        records: filtered,
-        summary: summarizeAttendance(filtered)
+        records: sliced,
+        summary: summarizeAttendance(filtered),
+        total: filtered.length,
+        limit,
+        offset,
+        hasMore: offset + limit < filtered.length
       });
     } catch (err) {
       return next(err);

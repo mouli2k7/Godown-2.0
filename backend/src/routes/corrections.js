@@ -15,13 +15,16 @@ function createCorrectionsRouter({ pool }) {
 
   router.get("/targets", canSubmitOrView, async (req, res, next) => {
     try {
-      const result = await listCorrectionTargets(pool, req.user);
+      const result = await listCorrectionTargets(pool, req.user, {
+        limit: req.query.limit
+      });
       if (result.error) {
         return res.status(result.status).json({ error: result.error });
       }
       return res.json({
         trips: result.trips,
-        ledgerEntries: result.ledgerEntries
+        ledgerEntries: result.ledgerEntries,
+        limit: result.limit
       });
     } catch (err) {
       return next(err);

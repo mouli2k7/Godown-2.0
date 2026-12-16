@@ -33,7 +33,9 @@ function createTripsRouter({ pool, config, scannerAdapter }) {
         agentId: req.query.agentId,
         dateFrom: req.query.dateFrom,
         dateTo: req.query.dateTo,
-        search: req.query.search
+        search: req.query.search,
+        limit: req.query.limit,
+        offset: req.query.offset
       });
       if (result.error) {
         return res.status(result.status).json({ error: result.error });
@@ -41,7 +43,10 @@ function createTripsRouter({ pool, config, scannerAdapter }) {
       return res.json({
         trips: result.trips,
         summary: result.summary,
-        agents: result.agents
+        agents: result.agents,
+        limit: result.limit,
+        offset: result.offset,
+        hasMore: result.hasMore
       });
     } catch (err) {
       return next(err);
