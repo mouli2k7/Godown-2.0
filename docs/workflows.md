@@ -149,3 +149,11 @@ flowchart LR
     F -- "Yes" --> G["Ready for next day (Surplus / Buffer shown)"]
     F -- "No" --> H["Flag Shortfall = Demand - Projected Available"]
 ```
+
+---
+
+## 7. Delivery Agent Trip Requests (`trips.html` -> `dispatch.html`)
+
+- **First trip of the day:** On `pages/trips.html`, a delivery agent clicks **Add a Trip** and enters only one field: **Cylinders that I have taken**, then clicks **Submit**.
+- **2nd+ turnaround trips:** When the agent has an open trip, **Add a Trip** asks for **Empty cylinders I brought back**, **Full cylinders I brought back**, and **Cylinders that I have taken**, then submits the request.
+- **Review in Dispatch:** Submitted requests appear at the top of `pages/dispatch.html` for the **godown manager** and **admin**, where either role can **Accept**, **Edit** quantities, or **Decline** before any stock ledger entries or trips are created or closed.

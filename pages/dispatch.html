@@ -65,10 +65,14 @@
         var root = document.getElementById("app-page-content");
         var role = shell.context.effectiveRole;
         var isAdmin = role === "admin";
+        var canReviewRequests = role === "admin" || role === "godown_manager";
         var serverMode = window.HPG_API.isServerMode();
 
         var agents = [];
         var pendingTrips = [];
+        var pendingRequests = [];
+        var editingRequestId = null;
+        var decliningRequestId = null;
         var fullAvailable = 0;
         var scannerStatus = { mode: "none", available: false, isSimulated: false, message: "" };
         var selectedAgentId = null;
@@ -84,16 +88,21 @@
             window.HPG_API.getTripAgents(),
             window.HPG_API.getStockBalances(),
             window.HPG_API.getTrips({ status: "pending" }),
-            window.HPG_API.getScannerStatus()
+            window.HPG_API.getScannerStatus(),
+            canReviewRequests
+              ? window.HPG_API.getTripRequests({ status: "pending" }, shell.context.effectiveUser)
+              : Promise.resolve({ ok: true, data: { requests: [] } })
           ]).then(function (results) {
             var agentsRes = results[0];
             var balRes = results[1];
             var pendingRes = results[2];
             var scanRes = results[3];
+            var reqRes = results[4];
 
             agents = agentsRes.ok ? (agentsRes.data.agents || []) : [];
             fullAvailable = balRes.ok && balRes.data.balances ? Number(balRes.data.balances.full || 0) : 0;
             pendingTrips = pendingRes.ok ? (pendingRes.data.trips || []) : [];
+            pendingRequests = reqRes && reqRes.ok ? ((reqRes.data.requests || []).filter(function (r) { return r.status === "pending"; })) : [];
             scannerStatus = scanRes || { mode: "none", available: false, message: "Fingerprint scanner not available." };
 
             if (!activePendingTrip && pendingTrips.length > 0 && !confirmedTrip) {
@@ -114,6 +123,78 @@
             ? '<div class="alert alert-warning proto-only" style="margin-bottom:var(--space-4);" role="status"><div class="alert-body">' +
               ui.ICONS.info + "<strong>Simulated scanner. Not real fingerprints.</strong></div></div>"
             : "";
+
+          function renderRequestsSection() {
+            if (!canReviewRequests || pendingRequests.length === 0) return "";
+            var cards = pendingRequests.map(function (r) {
+              var nextVal = r.approvedNextFull !== null ? r.approvedNextFull : r.requestedNextFull;
+              var empVal = r.approvedPrevEmptyReturned !== null ? r.approvedPrevEmptyReturned : r.requestedPrevEmptyReturned;
+              var fullBVal = r.approvedPrevFullUndelivered !== null ? r.approvedPrevFullUndelivered : r.requestedPrevFullUndelivered;
+              var hasReturn = empVal !== null && fullBVal !== null;
+              var isEditing = String(editingRequestId) === String(r.id);
+              var isDeclining = String(decliningRequestId) === String(r.id);
+
+              var detailsHtml = isEditing
+                ? '<div class="field-row" style="margin-top:var(--space-3);">' +
+                  (hasReturn
+                    ? '<div class="field"><label class="field-label" for="dsp-trq-emp-' + esc(r.id) + '">Empties brought back</label><input id="dsp-trq-emp-' + esc(r.id) + '" class="field-control tabular-nums" type="number" min="0" step="1" value="' + Number(empVal) + '"></div>' +
+                      '<div class="field"><label class="field-label" for="dsp-trq-fullb-' + esc(r.id) + '">Full brought back</label><input id="dsp-trq-fullb-' + esc(r.id) + '" class="field-control tabular-nums" type="number" min="0" step="1" value="' + Number(fullBVal) + '"></div>'
+                    : "") +
+                  '<div class="field"><label class="field-label" for="dsp-trq-next-' + esc(r.id) + '">Cylinders taken (full)</label><input id="dsp-trq-next-' + esc(r.id) + '" class="field-control tabular-nums" type="number" min="1" step="1" value="' + Number(nextVal) + '"></div>' +
+                  '<div class="field"><label class="field-label" for="dsp-trq-note-' + esc(r.id) + '">Review note (optional)</label><input id="dsp-trq-note-' + esc(r.id) + '" class="field-control" type="text" value="' + esc(r.reviewNote || "") + '" placeholder="Reason for change"></div>' +
+                  "</div>"
+                : '<div class="tally" style="margin-top:var(--space-3);">' +
+                  (hasReturn
+                    ? '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(empVal) + '</div><div class="tally-label">Empty brought back</div></div>' +
+                      '<div class="tally-item"><div class="tally-figure tabular-nums">' + Number(fullBVal) + '</div><div class="tally-label">Full brought back</div></div>'
+                    : "") +
+                  '<div class="tally-item"><div class="tally-figure tally-figure-full tabular-nums">' + Number(nextVal) + '</div><div class="tally-label">Cylinders taken (full)</div></div>' +
+                  "</div>";
+
+              var declineBox = isDeclining
+                ? '<div class="field" style="margin-top:var(--space-3);max-width:28rem;">' +
+                  '<label class="field-label" for="dsp-trq-decline-note-' + esc(r.id) + '">Reason for declining (optional)</label>' +
+                  '<input id="dsp-trq-decline-note-' + esc(r.id) + '" class="field-control" type="text" placeholder="e.g. Insufficient stock">' +
+                  "</div>"
+                : "";
+
+              var actionsHtml = isEditing
+                ? '<button type="button" class="btn btn-primary" data-trq-save-accept="' + esc(r.id) + '">Save &amp; Accept</button>' +
+                  '<button type="button" class="btn btn-secondary" data-trq-save="' + esc(r.id) + '">Save edit</button>' +
+                  '<button type="button" class="btn btn-secondary" data-trq-cancel-edit="1">Cancel</button>'
+                : isDeclining
+                  ? '<button type="button" class="btn btn-danger" data-trq-confirm-decline="' + esc(r.id) + '">Confirm decline</button>' +
+                    '<button type="button" class="btn btn-secondary" data-trq-cancel-decline="1">Cancel</button>'
+                  : '<button type="button" class="btn btn-primary" data-trq-accept="' + esc(r.id) + '">Accept</button>' +
+                    '<button type="button" class="btn btn-secondary" data-trq-open-edit="' + esc(r.id) + '">Edit</button>' +
+                    '<button type="button" class="btn btn-danger" data-trq-open-decline="' + esc(r.id) + '">Decline</button>';
+
+              return (
+                '<article class="panel" style="margin-bottom:var(--space-4);max-width:48rem;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3);flex-wrap:wrap;">' +
+                "<div><strong>" + esc(r.requestCode) + " &middot; " + esc(r.deliveryAgentName) + " (" + esc(r.deliveryAgentCode) + ")</strong> &middot; Trip #" + Number(r.tripSequenceForDay) + " today" +
+                (r.closesTripCode ? '<div class="type-caption">Returning from open trip <strong>' + esc(r.closesTripCode) + "</strong></div>" : "") +
+                '<div class="type-caption">Submitted ' + esc(ui.formatIstTimestamp(r.createdAt)) + (r.reviewNote ? " &middot; Note: " + esc(r.reviewNote) : "") + "</div>" +
+                "</div>" +
+                (r.wasEdited ? '<span class="badge badge-info">Edited</span>' : '<span class="badge badge-pending">Pending</span>') +
+                "</div>" +
+                detailsHtml +
+                declineBox +
+                '<div id="dsp-trq-err-' + esc(r.id) + '" class="alert alert-error is-hidden" style="margin-top:var(--space-3);"><div class="alert-body">' + ui.ICONS.warning + '<span id="dsp-trq-err-txt-' + esc(r.id) + '"></span></div></div>' +
+                '<div class="cluster" style="margin-top:var(--space-3);">' + actionsHtml + "</div>" +
+                "</article>"
+              );
+            }).join("");
+
+            return (
+              '<section class="section" id="dsp-agent-requests-section">' +
+              '<div class="section-header"><h2>Delivery agent trip requests (' + pendingRequests.length + ')</h2><p>Review requests submitted by delivery staff. Accept updates stock and starts their trip; Edit adjusts quantities; Decline rejects the request.</p></div>' +
+              cards +
+              "</section>"
+            );
+          }
+
+          var requestsSectionHtml = !activePendingTrip && !confirmedTrip ? renderRequestsSection() : "";
 
           var bodyHtml = "";
           if (confirmedTrip) {
@@ -256,6 +337,7 @@
             "</div>" +
             "</div>" +
             simBanner +
+            requestsSectionHtml +
             '<div class="step-trail">' + stepLabel + "</div>" +
             bodyHtml;
 
@@ -459,6 +541,153 @@
               });
             });
           }
+
+          document.querySelectorAll("[data-trq-open-edit]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              editingRequestId = btn.getAttribute("data-trq-open-edit");
+              decliningRequestId = null;
+              render();
+            });
+          });
+
+          document.querySelectorAll("[data-trq-cancel-edit]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              editingRequestId = null;
+              render();
+            });
+          });
+
+          document.querySelectorAll("[data-trq-open-decline]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              decliningRequestId = btn.getAttribute("data-trq-open-decline");
+              editingRequestId = null;
+              render();
+            });
+          });
+
+          document.querySelectorAll("[data-trq-cancel-decline]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              decliningRequestId = null;
+              render();
+            });
+          });
+
+          function showReqError(id, msg) {
+            var errBox = document.getElementById("dsp-trq-err-" + id);
+            var errTxt = document.getElementById("dsp-trq-err-txt-" + id);
+            if (errBox && errTxt) {
+              errTxt.textContent = msg;
+              errBox.classList.remove("is-hidden");
+            } else {
+              ui.showToast(msg, true);
+            }
+          }
+
+          function readReqEditPayload(id, reqObj) {
+            var empIn = document.getElementById("dsp-trq-emp-" + id);
+            var fullBIn = document.getElementById("dsp-trq-fullb-" + id);
+            var nextIn = document.getElementById("dsp-trq-next-" + id);
+            var noteIn = document.getElementById("dsp-trq-note-" + id);
+            var fallbackNext = reqObj.approvedNextFull !== null ? reqObj.approvedNextFull : reqObj.requestedNextFull;
+            var payload = {
+              nextFullDispatched: nextIn ? Number(nextIn.value) : Number(fallbackNext),
+              reviewNote: noteIn ? noteIn.value.trim() : ""
+            };
+            if (empIn) payload.prevEmptyReturned = Number(empIn.value);
+            if (fullBIn) payload.prevFullReturnedUndelivered = Number(fullBIn.value);
+            return payload;
+          }
+
+          document.querySelectorAll("[data-trq-accept]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              if (busy) return;
+              var id = btn.getAttribute("data-trq-accept");
+              var reqObj = pendingRequests.find(function (r) { return String(r.id) === String(id); });
+              if (!reqObj) return;
+              busy = true;
+              btn.disabled = true;
+              var payload = readReqEditPayload(id, reqObj);
+              window.HPG_API.approveTripRequest(id, payload, shell.context.effectiveUser).then(function (aRes) {
+                busy = false;
+                if (!aRes.ok) {
+                  btn.disabled = false;
+                  showReqError(id, aRes.error || "Could not accept trip request.");
+                  return;
+                }
+                editingRequestId = null;
+                decliningRequestId = null;
+                ui.showToast("Trip request accepted and stock ledger updated.", false);
+                loadAll();
+              });
+            });
+          });
+
+          document.querySelectorAll("[data-trq-save-accept]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              if (busy) return;
+              var id = btn.getAttribute("data-trq-save-accept");
+              var reqObj = pendingRequests.find(function (r) { return String(r.id) === String(id); });
+              if (!reqObj) return;
+              busy = true;
+              btn.disabled = true;
+              var payload = readReqEditPayload(id, reqObj);
+              window.HPG_API.approveTripRequest(id, payload, shell.context.effectiveUser).then(function (aRes) {
+                busy = false;
+                if (!aRes.ok) {
+                  btn.disabled = false;
+                  showReqError(id, aRes.error || "Could not save and accept trip request.");
+                  return;
+                }
+                editingRequestId = null;
+                ui.showToast("Edited trip request accepted and stock ledger updated.", false);
+                loadAll();
+              });
+            });
+          });
+
+          document.querySelectorAll("[data-trq-save]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              if (busy) return;
+              var id = btn.getAttribute("data-trq-save");
+              var reqObj = pendingRequests.find(function (r) { return String(r.id) === String(id); });
+              if (!reqObj) return;
+              busy = true;
+              btn.disabled = true;
+              var payload = readReqEditPayload(id, reqObj);
+              window.HPG_API.editTripRequest(id, payload).then(function (eRes) {
+                busy = false;
+                if (!eRes.ok) {
+                  btn.disabled = false;
+                  showReqError(id, eRes.error || "Could not save edit.");
+                  return;
+                }
+                editingRequestId = null;
+                ui.showToast("Trip request edited (still pending acceptance).", false);
+                loadAll();
+              });
+            });
+          });
+
+          document.querySelectorAll("[data-trq-confirm-decline]").forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              if (busy) return;
+              var id = btn.getAttribute("data-trq-confirm-decline");
+              var noteIn = document.getElementById("dsp-trq-decline-note-" + id);
+              busy = true;
+              btn.disabled = true;
+              window.HPG_API.declineTripRequest(id, { reviewNote: noteIn ? noteIn.value.trim() : "" }, shell.context.effectiveUser).then(function (dRes) {
+                busy = false;
+                if (!dRes.ok) {
+                  btn.disabled = false;
+                  showReqError(id, dRes.error || "Could not decline trip request.");
+                  return;
+                }
+                decliningRequestId = null;
+                ui.showToast("Trip request declined.", false);
+                loadAll();
+              });
+            });
+          });
         }
 
         loadAll();
