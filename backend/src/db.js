@@ -61,7 +61,8 @@ function createPool(databaseUrl, options = {}) {
     ...(ssl ? { ssl } : {}),
     ...(isServerless
       ? {
-          max: Number(process.env.PG_POOL_MAX || 5),
+          max: Number(process.env.PG_POOL_MAX || 3),
+          min: 0,
           idleTimeoutMillis: 10000,
           connectionTimeoutMillis: 10000,
           allowExitOnIdle: true

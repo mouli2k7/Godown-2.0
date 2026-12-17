@@ -9,6 +9,7 @@ const { attachSessionUser, requireAuth, requireRole, renderStatusHtml } = requir
 const { createLoginRateLimiter } = require("./middleware/rateLimit");
 const { securityHeaders, createCsrfProtection } = require("./middleware/security");
 const { createCompressionMiddleware } = require("./middleware/compression");
+const { toSafeUser } = require("./services/userService");
 const { createAuthRouter } = require("./routes/auth");
 const { createUsersRouter } = require("./routes/users");
 const { createAuditRouter } = require("./routes/audit");
@@ -233,12 +234,35 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   function sendHtmlPage(req, res, ...segments) {
     const absPath = path.join(projectRoot, ...segments);
     const isRootIndex = segments.length === 1 && segments[0] === "index.html";
-    return sendOptimizedTextFile(req, res, absPath, {
-      contentType: "text/html; charset=utf-8",
-      cacheControl: "private, no-cache",
-      transformHtml: true,
-      isRootIndex
-    });
+
+    if (!req.user) {
+      return sendOptimizedTextFile(req, res, absPath, {
+        contentType: "text/html; charset=utf-8",
+        cacheControl: "private, no-cache",
+        transformHtml: true,
+        isRootIndex
+      });
+    }
+
+    const entry = readCachedAsset(absPath, { transformHtml: true, isRootIndex });
+    const bootPayload = { ...toSafeUser(req.user) };
+    if (req.user.impersonatedBy) {
+      bootPayload.impersonatedBy = req.user.impersonatedBy;
+    }
+    const safeJson = JSON.stringify(bootPayload).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+    const bootScript = `<script>window.__HPG_BOOT_USER__=${safeJson};</script>\n`;
+    const htmlWithUser = entry.raw.toString("utf8").replace(/<\/body>/i, (m) => bootScript + m);
+    const rawBuf = Buffer.from(htmlWithUser, "utf8");
+
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "private, no-store, no-cache");
+    const ae = String(req.headers["accept-encoding"] || "").toLowerCase();
+    if (ae.includes("gzip") && rawBuf.length >= 512) {
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Vary", "Accept-Encoding");
+      return res.send(zlib.gzipSync(rawBuf, { level: 6 }));
+    }
+    return res.send(rawBuf);
   }
 
   app.get("/index.html", (req, res) => {

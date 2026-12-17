@@ -8,6 +8,28 @@
   },
   "routes": [
     {
+      "src": "^/assets/(.*)$",
+      "has": [{ "type": "query", "key": "v" }],
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/assets/fonts/(.*)$",
+      "headers": {
+        "Cache-Control": "public, max-age=2592000, immutable"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/assets/(.*)$",
+      "headers": {
+        "Cache-Control": "public, max-age=3600"
+      },
+      "dest": "/assets/$1"
+    },
+    {
       "src": "/(.*)",
       "dest": "/api/index.js"
     }

@@ -8,8 +8,8 @@
 ## Architecture on Vercel
 
 - **Serverless Express Entry:** `api/index.js` reuses a cached Express app (`backend/src/app.js`) and pooled PostgreSQL `pg.Pool` (`backend/src/db.js`) across warm invocations.
-- **Full Route & RBAC Preservation:** `vercel.json` sends all traffic (`/(.*)`) through `api/index.js` (with `index.html`, `pages/**`, `assets/**`, `backend/**`, and `database/**` bundled via `includeFiles`) so unauthenticated requests to `/pages/staff.html` or `/pages/dashboard.html` still hit Express `requireAuth` / `requireRole` instead of bypassing auth via static CDN serving.
-- **Database-Backed Sessions & SSL:** Sessions live strictly in PostgreSQL (`sessions`, `portal_tab_sessions`, `session_portal_switches`), never in server memory. `createPool()` in `backend/src/db.js` automatically enables TLS/SSL and serverless pool limits (`PG_POOL_MAX`, default `5`) when `VERCEL=1` or when `DATABASE_URL` points to an external host.
+- **Full Route & RBAC Preservation:** `vercel.json` routes `/assets/*` (CSS, JS, fonts, images) directly from Vercel's Edge Network with long `immutable` cache headers (`1y` on `?v=` assets, `30d` on fonts), while all HTML (`/pages/*`, `/index.html`), `/health`, and `/api/*` go through `api/index.js` so unauthenticated requests to `/pages/staff.html` or `/pages/dashboard.html` still hit Express `requireAuth` / `requireRole` instead of bypassing auth via static CDN serving.
+- **Database-Backed Sessions & SSL:** Sessions live strictly in PostgreSQL (`sessions`, `portal_tab_sessions`, `session_portal_switches`), never in server memory. `createPool()` in `backend/src/db.js` automatically enables TLS/SSL and serverless pool limits (`PG_POOL_MAX`, default `3`, `allowExitOnIdle: true`) when `VERCEL=1` or when `DATABASE_URL` points to an external host.
 
 ---
 

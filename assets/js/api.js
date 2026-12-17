@@ -450,6 +450,13 @@
 
     getCurrentUser: function () {
       if (isServerMode()) {
+        if (
+          typeof window !== "undefined" &&
+          window.__HPG_BOOT_USER__ &&
+          !getTabPortalToken()
+        ) {
+          return Promise.resolve(clone(window.__HPG_BOOT_USER__));
+        }
         return apiFetch("/api/auth/me", { method: "GET" }).then(function (res) {
           return res.ok ? (res.data.user || null) : null;
         });
@@ -464,6 +471,7 @@
 
     login: function (identifier, password) {
       if (isServerMode()) {
+        if (typeof window !== "undefined") window.__HPG_BOOT_USER__ = undefined;
         return apiFetch("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({ username: identifier, password: password })
@@ -513,6 +521,7 @@
 
     logout: function () {
       if (isServerMode()) {
+        if (typeof window !== "undefined") window.__HPG_BOOT_USER__ = undefined;
         return apiFetch("/api/auth/logout", { method: "POST" }).then(function () {
           setTabPortalToken("");
           return true;
@@ -1009,6 +1018,7 @@
 
     impersonateUser: function (targetUserId, options) {
       if (isServerMode()) {
+        if (typeof window !== "undefined") window.__HPG_BOOT_USER__ = undefined;
         return apiFetch("/api/auth/impersonate", {
           method: "POST",
           body: JSON.stringify({
@@ -1032,6 +1042,7 @@
 
     stopImpersonating: function () {
       if (isServerMode()) {
+        if (typeof window !== "undefined") window.__HPG_BOOT_USER__ = undefined;
         var tok = getTabPortalToken();
         return apiFetch("/api/auth/stop-impersonate", {
           method: "POST",
@@ -2615,6 +2626,7 @@
 
     verifyTwoFactor: function (payload) {
       if (!isServerMode()) return Promise.resolve({ ok: false, error: "2FA is only active in server mode." });
+      if (typeof window !== "undefined") window.__HPG_BOOT_USER__ = undefined;
       return apiFetch("/api/auth/login/verify-2fa", {
         method: "POST",
         body: JSON.stringify(payload || {})

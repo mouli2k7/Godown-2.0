@@ -58,16 +58,33 @@ async function findSessionUser(pool, rawToken, secret, rawPortalToken = "", opti
     return null;
   }
 
+  const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+  if (!findSessionUser._touchCache) {
+    findSessionUser._touchCache = new Map();
+  }
+  const touchCache = findSessionUser._touchCache;
   const row = result.rows[0];
   if (row.max_idle_minutes && Number(row.max_idle_minutes) > 0 && row.last_activity_at) {
     const idleLimitMs = Number(row.max_idle_minutes) * 60 * 1000;
     const lastMs = new Date(row.last_activity_at).getTime();
-    if (Date.now() - lastMs > idleLimitMs) {
+    const nowMs = Date.now();
+    if (nowMs - lastMs > idleLimitMs) {
+      touchCache.delete(sid);
       await pool.query("DELETE FROM sessions WHERE sid = $1", [sid]).catch(() => {});
       return null;
     }
-    if (Date.now() - lastMs > 60 * 1000) {
-      await pool.query("UPDATE sessions SET last_activity_at = NOW() WHERE sid = $1", [sid]).catch(() => {});
+    const lastTouchCached = touchCache.get(sid) || 0;
+    if (nowMs - lastMs > SESSION_TOUCH_INTERVAL_MS && nowMs - lastTouchCached > SESSION_TOUCH_INTERVAL_MS) {
+      if (touchCache.size >= 500) {
+        touchCache.clear();
+      }
+      touchCache.set(sid, nowMs);
+      await pool
+        .query(
+          "UPDATE sessions SET last_activity_at = NOW() WHERE sid = $1 AND (last_activity_at IS NULL OR last_activity_at < NOW() - INTERVAL '5 minutes')",
+          [sid]
+        )
+        .catch(() => {});
     }
   }
 

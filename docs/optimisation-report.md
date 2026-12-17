@@ -198,6 +198,15 @@ Heaviest full initial page loads (HTML + referenced CSS/JS/fonts/logo, before AP
   - `tokens.css` + `base.css` + `components.css`: `35,932 B` raw -> `27,771 B` minified -> **6,210 B gzipped on wire**
   - Initial `dashboard.html` cold load static payload: `340,700 B` gzipped (`13` requests) -> **~180 KB** (`12` requests, `-seed-data.js`); warm page switches require **5,331 B (`1` HTML request)** as all versioned assets hit `immutable` cache.
 
+### Step 11 (Vercel CDN Static Routing, Pool Cap, Session Write Reduction & Boot-User Waterfall Fix)
+- **Files:** `vercel.json`, `backend/src/db.js`, `backend/src/services/sessionService.js`, `backend/src/middleware/auth.js`, `backend/src/app.js`, `assets/js/api.js`, `docs/vercel-test.md`, `tests/vercel-test-entry.test.js`, `tests/optimisation.test.js`
+- **What changed:**
+  - Configured `vercel.json` so `/assets/(.*)` (CSS, JS, WOFF2 fonts, logo PNG) is served directly from Vercel's static Edge Network (`dest: "/assets/$1"`) with `Cache-Control: public, max-age=31536000, immutable` on `?v=` URLs (`max-age=2592000, immutable` on fonts), instead of invoking `/api/index.js` for 10–13 static files per page load. Kept `/pages/*`, `/index.html`, `/health`, and `/api/*` routed to `/api/index.js` to preserve server-side RBAC.
+  - Tuned serverless `pg.Pool` defaults in `backend/src/db.js` (`max: PG_POOL_MAX || 3`, `min: 0`, `idleTimeoutMillis: 10000`, `allowExitOnIdle: true`). Noted `.env` uses Supabase Session Pooler port `5432`; on Vercel env, Transaction Pooler (`6543`) is recommended.
+  - Raised session heartbeat `UPDATE` interval from `60 s` to `5 min` with per-instance `lastSessionTouchCache` and `last_activity_at < NOW() - INTERVAL '5 minutes'` in `sessionService.js`, eliminating unnecessary DB writes during normal navigation.
+  - Skipped `findSessionUser` DB lookups on session-free auth endpoints (`/api/auth/csrf`, `/api/auth/login`, `/api/auth/login/verify-2fa`), reducing `/api/auth/csrf` to **`0` DB queries** (`0.32 ms`).
+  - Embedded `window.__HPG_BOOT_USER__` on authenticated HTML responses (`Cache-Control: private, no-store, no-cache`) and updated `api.js` `getCurrentUser()` to resolve synchronously without firing a redundant sequential `GET /api/auth/me` request (`-1` serverless call, `-1` DB lookup per authenticated page load, broken sequential waterfall).
+
 ---
 
 ## Final Before vs After Benchmark (Localhost PostgreSQL 16, 1-Year Synthetic Data)

@@ -84,8 +84,11 @@ describe("Vercel Test-Only Entry, Pooled SSL DB Helper & Config Safety", () => {
 
   it("keeps vercel.json routing strict and puts no secrets in repo files", () => {
     const vJson = JSON.parse(fs.readFileSync(path.join(rootDir, "vercel.json"), "utf8"));
-    assert.equal(vJson.routes[0].src, "/(.*)");
-    assert.equal(vJson.routes[0].dest, "/api/index.js");
+    const catchAll = vJson.routes[vJson.routes.length - 1];
+    assert.equal(catchAll.src, "/(.*)");
+    assert.equal(catchAll.dest, "/api/index.js");
+    const cdnAssetRoute = vJson.routes.find((r) => r.dest === "/assets/$1");
+    assert.ok(cdnAssetRoute, "vercel.json should serve /assets/* directly via Edge CDN");
     assert.ok(vJson.functions["api/index.js"].includeFiles.includes("pages/**"));
     assert.ok(vJson.functions["api/index.js"].includeFiles.includes("assets/**"));
     assert.ok(vJson.functions["api/index.js"].includeFiles.includes("backend/**"));

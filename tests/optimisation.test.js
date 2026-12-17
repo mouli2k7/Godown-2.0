@@ -110,17 +110,54 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
       .expect(200);
     assert.equal(pngRes.headers["cache-control"], "public, max-age=31536000, immutable");
     assert.ok(Number(pngRes.headers["content-length"]) < 60000, "Optimised PNG logo should stay compact");
+
+    // Verify GET /api/auth/csrf executes 0 DB queries and issues hpg_csrf cookie
+    const qLog = [];
+    const csrfApp = createApp({
+      pool: createMinimalMockPool(qLog),
+      rootDir,
+      config: {
+        port: 0,
+        databaseUrl: "postgresql://localhost/unused",
+        sessionSecret: "opt-test-session-secret-0123456789abcdef",
+        biometricKey: "opt-test-biometric-secret-0123456789abcdef",
+        scannerMode: "none",
+        trustProxy: 1,
+        cookieName: "hpg_sid",
+        csrfCookieName: "hpg_csrf",
+        sessionTtlMs: 3600 * 1000,
+        isProduction: false
+      }
+    });
+    const csrfRes = await request(csrfApp).get("/api/auth/csrf").set("Cookie", "hpg_sid=fake").expect(200);
+    assert.ok((csrfRes.headers["set-cookie"] || []).some((c) => c.startsWith("hpg_csrf=")));
+    assert.equal(qLog.length, 0, "GET /api/auth/csrf must not query PostgreSQL");
+
+    // Verify authenticated dashboard HTML embeds __HPG_BOOT_USER__ with no-store cache headers
+    const dashHtml = await request(csrfApp)
+      .get("/pages/dashboard.html")
+      .set("Cookie", "hpg_sid=valid-sid")
+      .set("Accept-Encoding", "gzip")
+      .expect(200);
+    assert.equal(dashHtml.headers["cache-control"], "private, no-store, no-cache");
+    assert.match(dashHtml.text, /window\.__HPG_BOOT_USER__=/);
   });
 
-  it("sets Vercel hnd1 region matching Supabase ap-northeast-1 and configures serverless pool exit", () => {
+  it("sets Vercel hnd1 region matching Supabase ap-northeast-1, CDN routes, and configures serverless pool exit", () => {
     const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, "vercel.json"), "utf8"));
     assert.deepEqual(vercelCfg.regions, ["hnd1"]);
+    const versionedHeaderRoute = vercelCfg.routes.find((r) => r.headers && /immutable/.test(r.headers["Cache-Control"] || ""));
+    assert.ok(versionedHeaderRoute, "vercel.json should set immutable cache headers for versioned CDN assets");
+    const cdnDestRoute = vercelCfg.routes.find((r) => r.dest === "/assets/$1");
+    assert.ok(cdnDestRoute, "vercel.json should route /assets/* directly to Vercel Edge CDN");
 
     const prevVercel = process.env.VERCEL;
     process.env.VERCEL = "1";
     try {
       const p = createPool("postgresql://user:pass@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres");
       assert.equal(p.options.allowExitOnIdle, true);
+      assert.equal(p.options.max, 3);
+      assert.equal(p.options.min, 0);
       p.end();
     } finally {
       if (prevVercel === undefined) delete process.env.VERCEL;
@@ -137,12 +174,37 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
     });
   });
 
-  it("skips session_portal_switches query on normal requests when checkPortalSwitch is false", async () => {
+  it("skips session_portal_switches and avoids session writes when idle age < 5 min", async () => {
     const queries = [];
     const pool = createMinimalMockPool(queries);
+    const origQuery = pool.query.bind(pool);
+    pool.query = async (sql, params) => {
+      if (/FROM sessions s\s+JOIN users u/i.test(sql)) {
+        queries.push(String(sql).replace(/\s+/g, " ").trim());
+        return {
+          rows: [
+            {
+              id: 1,
+              employee_code: "EMP-001",
+              name: "Admin",
+              username: "admin",
+              role: "admin",
+              phone: "0000000001",
+              active: true,
+              joined_date: "2025-01-01",
+              created_at: new Date(),
+              last_activity_at: new Date(Date.now() - 2 * 60 * 1000),
+              max_idle_minutes: 30
+            }
+          ]
+        };
+      }
+      return origQuery(sql, params);
+    };
 
     await findSessionUser(pool, "sid-1", "test-secret", "", { checkPortalSwitch: false });
     assert.equal(queries.length, 1);
+    assert.ok(!queries.some((q) => /UPDATE sessions/i.test(q)));
     assert.ok(!queries.some((q) => /session_portal_switches/i.test(q)));
 
     queries.length = 0;

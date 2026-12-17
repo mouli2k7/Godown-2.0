@@ -51,9 +51,19 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
 </html>`;
 }
 
+const SESSION_FREE_PATHS = new Set([
+  "/api/auth/csrf",
+  "/api/auth/login",
+  "/api/auth/login/verify-2fa"
+]);
+
 function attachSessionUser({ pool, sessionSecret, cookieName }) {
   return async function sessionMiddleware(req, res, next) {
     try {
+      if (SESSION_FREE_PATHS.has(req.path)) {
+        req.user = null;
+        return next();
+      }
       const token = req.cookies ? req.cookies[cookieName] : null;
       const portalToken = req.get("x-portal-token") || "";
       const checkPortalSwitch = Boolean(req.cookies && req.cookies.hpg_ps === "1");
