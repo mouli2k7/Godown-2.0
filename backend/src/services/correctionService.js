@@ -1,5 +1,6 @@
 const { insertAuditLog } = require("./auditService");
 const { getIstDateString, formatDateOnly } = require("../utils/dateIst");
+const { parsePagination } = require("../utils/pagination");
 const { formatTripRow } = require("./tripService");
 const {
   CATEGORIES,
@@ -84,25 +85,78 @@ async function resolveTargetRecord(client, targetType, targetIdentifier) {
   return null;
 }
 
-async function listCorrectionTargets(pool, actor) {
+async function listCorrectionTargets(pool, actor, options = {}) {
   if (!SUBMIT_ROLES.includes(actor.role)) {
     return { status: 403, error: "You do not have permission to access correction targets." };
   }
 
-  const [tripsRes, ledgerRes, pendingRes, userMap] = await Promise.all([
-    pool.query("SELECT * FROM trips WHERE status IN ('open', 'returned', 'returned_with_exception') ORDER BY COALESCE(dispatch_at, created_at) DESC, id DESC"),
-    pool.query(
-      `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
-              quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-              recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
-              notes, created_at
-       FROM stock_ledger_entries
-       WHERE confirmation_status = 'confirmed'
-       ORDER BY occurred_at DESC, id DESC`
-    ),
-    pool.query("SELECT target_type, target_id, request_code FROM correction_requests WHERE status = 'pending'"),
-    loadUserMap(pool)
-  ]);
+  const { limit } = parsePagination(options, { defaultLimit: 100, maxLimit: 200 });
+  const isDelivery = actor.role === "delivery";
+  const tripCols = `
+    id, trip_code, delivery_agent_id, status, dispatch_at, full_dispatched,
+    full_returned_undelivered, empty_returned, delivered_count, created_at
+  `;
+
+  let tripsRes;
+  let ledgerRes;
+  let pendingRes;
+  let userMap;
+
+  try {
+    const tripWhere = isDelivery
+      ? "WHERE status IN ('open', 'returned', 'returned_with_exception') AND delivery_agent_id = $1"
+      : "WHERE status IN ('open', 'returned', 'returned_with_exception')";
+    const tripParams = isDelivery ? [Number(actor.id), limit] : [limit];
+    const tripLimitParam = isDelivery ? "$2" : "$1";
+
+    [tripsRes, ledgerRes, pendingRes, userMap] = await Promise.all([
+      pool.query(
+        `SELECT ${tripCols}
+         FROM trips
+         ${tripWhere}
+         ORDER BY COALESCE(dispatch_at, created_at) DESC, id DESC
+         LIMIT ${tripLimitParam}`,
+        tripParams
+      ),
+      isDelivery
+        ? Promise.resolve({ rows: [] })
+        : pool.query(
+            `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                    quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                    recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                    notes, created_at
+             FROM stock_ledger_entries
+             WHERE confirmation_status = 'confirmed'
+               AND COALESCE(entry_kind, 'normal') = 'normal'
+               AND related_trip_id IS NULL
+             ORDER BY occurred_at DESC, id DESC
+             LIMIT $1`,
+            [limit]
+          ),
+      pool.query("SELECT target_type, target_id, request_code FROM correction_requests WHERE status = 'pending'"),
+      loadUserMap(pool)
+    ]);
+  } catch (err) {
+    if (!/Unsupported query|Unhandled.*SQL/i.test(String(err && err.message))) {
+      throw err;
+    }
+    [tripsRes, ledgerRes, pendingRes, userMap] = await Promise.all([
+      pool.query("SELECT * FROM trips WHERE status IN ('open', 'returned', 'returned_with_exception') ORDER BY COALESCE(dispatch_at, created_at) DESC, id DESC"),
+      isDelivery
+        ? Promise.resolve({ rows: [] })
+        : pool.query(
+            `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                    quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                    recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                    notes, created_at
+             FROM stock_ledger_entries
+             WHERE confirmation_status = 'confirmed'
+             ORDER BY occurred_at DESC, id DESC`
+          ),
+      pool.query("SELECT target_type, target_id, request_code FROM correction_requests WHERE status = 'pending'"),
+      loadUserMap(pool)
+    ]);
+  }
 
   const pendingMap = new Map();
   for (const p of pendingRes.rows) {
@@ -111,6 +165,7 @@ async function listCorrectionTargets(pool, actor) {
 
   const trips = tripsRes.rows
     .filter((t) => actor.role !== "delivery" || Number(t.delivery_agent_id) === Number(actor.id))
+    .slice(0, limit)
     .map((t) => {
       const agent = userMap.get(Number(t.delivery_agent_id));
       const code = t.trip_code || `T-${String(t.id).padStart(4, "0")}`;
@@ -141,10 +196,11 @@ async function listCorrectionTargets(pool, actor) {
   // Only standalone (non-trip, non-reversal) movements are targeted directly as stock_ledger;
   // trip-linked movements are corrected via the trip so trip & ledger remain consistent.
   const ledgerEntries =
-    actor.role === "delivery"
+    isDelivery
       ? []
       : ledgerRes.rows
           .filter((r) => (r.entry_kind || "normal") === "normal" && !r.related_trip_id)
+          .slice(0, limit)
           .map((r) => {
             const formatted = formatLedgerRow(r, userMap);
             return {
@@ -153,7 +209,7 @@ async function listCorrectionTargets(pool, actor) {
             };
           });
 
-  return { status: 200, trips, ledgerEntries };
+  return { status: 200, trips, ledgerEntries, limit };
 }
 
 async function listCorrectionRequests(pool, actor, filters = {}) {
@@ -161,15 +217,41 @@ async function listCorrectionRequests(pool, actor, filters = {}) {
     return { status: 403, error: "You do not have permission to view correction requests." };
   }
 
-  const [reqRes, userMap, ledgerRes] = await Promise.all([
-    pool.query("SELECT * FROM correction_requests ORDER BY requested_at DESC, id DESC"),
-    loadUserMap(pool),
-    pool.query("SELECT id, transaction_id FROM stock_ledger_entries")
+  const cols = `
+    id, request_code, target_type, target_id, target_code, field_name,
+    original_value, proposed_value, reason, requested_by, requested_at,
+    status, reviewed_by, reviewed_at, review_comment,
+    reversing_ledger_entry_id, replacement_ledger_entry_id
+  `;
+  const [reqRes, userMap] = await Promise.all([
+    pool.query(`SELECT ${cols} FROM correction_requests ORDER BY requested_at DESC, id DESC`),
+    loadUserMap(pool)
   ]);
 
+  const neededLedgerIds = new Set();
+  for (const r of reqRes.rows) {
+    if (r.reversing_ledger_entry_id) neededLedgerIds.add(Number(r.reversing_ledger_entry_id));
+    if (r.replacement_ledger_entry_id) neededLedgerIds.add(Number(r.replacement_ledger_entry_id));
+  }
+
   const ledgerMap = new Map();
-  for (const l of ledgerRes.rows) {
-    ledgerMap.set(Number(l.id), l);
+  if (neededLedgerIds.size > 0) {
+    const idList = Array.from(neededLedgerIds);
+    let ledgerRes;
+    try {
+      ledgerRes = await pool.query(
+        "SELECT id, transaction_id FROM stock_ledger_entries WHERE id = ANY($1::int[])",
+        [idList]
+      );
+    } catch (err) {
+      if (!/Unsupported query|Unhandled.*SQL/i.test(String(err && err.message))) {
+        throw err;
+      }
+      ledgerRes = await pool.query("SELECT id, transaction_id FROM stock_ledger_entries");
+    }
+    for (const l of ledgerRes.rows) {
+      ledgerMap.set(Number(l.id), l);
+    }
   }
 
   let requests = reqRes.rows.map((r) => formatCorrectionRow(r, userMap, ledgerMap));

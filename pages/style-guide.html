@@ -138,10 +138,14 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="dealership-name" href="../index.html">
-        <img class="dealership-logo" src="../assets/img/hp-gas-logo.png" alt="HP Gas logo">
+        <img class="dealership-logo" src="../assets/img/hp-gas-logo.png" alt="HP Gas logo" width="43" height="58" decoding="async">
         <span>Rajahmundry Gas Company</span>
       </a>
       <div class="topbar-actions">
+        <button type="button" id="hpg-theme-toggle" class="theme-toggle" aria-pressed="false" aria-label="Switch to dark mode" title="Switch to dark mode">
+          <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          <span class="theme-toggle-label">Dark</span>
+        </button>
         <label class="sr-only" for="proto-role-preview">Viewing as</label>
         <div class="cluster proto-only" style="padding: 4px 10px;">
           <span class="type-caption" style="color: var(--blue-700); font-weight: 600;">Viewing as</span>
@@ -1173,6 +1177,35 @@
           setFingerprintState(target.getAttribute("data-fp-state"));
         }
       });
+
+      var sgSun = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"></line><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"></line></svg>';
+      var sgMoon = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+      function applySgTheme(t) {
+        var next = t === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", next);
+        var btn = document.getElementById("hpg-theme-toggle");
+        if (btn) {
+          var isDark = next === "dark";
+          btn.setAttribute("aria-pressed", isDark ? "true" : "false");
+          btn.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
+          btn.setAttribute("title", isDark ? "Switch to light mode" : "Switch to dark mode");
+          btn.innerHTML = (isDark ? sgSun : sgMoon) + '<span class="theme-toggle-label">' + (isDark ? "Light" : "Dark") + "</span>";
+        }
+      }
+      var sgInit = "light";
+      try {
+        sgInit = localStorage.getItem("hpg_theme") || ((window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light");
+      } catch (e) {}
+      applySgTheme(sgInit);
+      var sgBtn = document.getElementById("hpg-theme-toggle");
+      if (sgBtn) {
+        sgBtn.addEventListener("click", function () {
+          var cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+          var next = cur === "dark" ? "light" : "dark";
+          try { localStorage.setItem("hpg_theme", next); } catch (e) {}
+          applySgTheme(next);
+        });
+      }
     })();
   </script>
 </body>

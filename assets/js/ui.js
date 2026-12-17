@@ -59,8 +59,112 @@
     cross:
       '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
     chevronDown:
-      '<svg class="icon-sm sidebar-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>'
+      '<svg class="icon-sm sidebar-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>',
+    sun:
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="4"></line><line x1="12" y1="20" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="6.34" y2="6.34"></line><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="4" y2="12"></line><line x1="20" y1="12" x2="22" y2="12"></line><line x1="4.93" y1="19.07" x2="6.34" y2="17.66"></line><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"></line></svg>',
+    moon:
+      '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>'
   };
+
+  var THEME_STORAGE_KEY = "hpg_theme";
+
+  function getSavedOrPreferredTheme() {
+    if (typeof window === "undefined") return "light";
+    try {
+      var saved = window.localStorage && window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === "dark" || saved === "light") return saved;
+    } catch (e) {}
+    try {
+      if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        return "dark";
+      }
+    } catch (e2) {}
+    return "light";
+  }
+
+  function refreshThemeToggleButtons(theme) {
+    if (typeof document === "undefined") return;
+    var isDark = theme === "dark";
+    var nextLabel = isDark ? "Light" : "Dark";
+    var ariaText = isDark ? "Switch to light mode" : "Switch to dark mode";
+    document.querySelectorAll("[data-theme-toggle]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", isDark ? "true" : "false");
+      btn.setAttribute("aria-label", ariaText);
+      btn.setAttribute("title", ariaText);
+      btn.innerHTML =
+        (isDark ? ICONS.sun : ICONS.moon) +
+        '<span class="theme-toggle-label">' + nextLabel + "</span>";
+    });
+  }
+
+  function setTheme(theme, options) {
+    var next = theme === "dark" ? "dark" : "light";
+    var shouldPersist = !options || options.persist !== false;
+    if (typeof document !== "undefined" && document.documentElement) {
+      document.documentElement.setAttribute("data-theme", next);
+    }
+    if (shouldPersist && typeof window !== "undefined") {
+      try {
+        if (window.localStorage) window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch (e) {}
+    }
+    refreshThemeToggleButtons(next);
+    return next;
+  }
+
+  function toggleTheme() {
+    var current = (typeof document !== "undefined" && document.documentElement.getAttribute("data-theme")) || getSavedOrPreferredTheme();
+    return setTheme(current === "dark" ? "light" : "dark", { persist: true });
+  }
+
+  function renderThemeToggleHtml(id) {
+    var current = getSavedOrPreferredTheme();
+    var isDark = current === "dark";
+    var nextLabel = isDark ? "Light" : "Dark";
+    var ariaText = isDark ? "Switch to light mode" : "Switch to dark mode";
+    return (
+      '<button type="button"' +
+      (id ? ' id="' + escapeHtml(id) + '"' : "") +
+      ' class="theme-toggle" data-theme-toggle="1" aria-pressed="' + (isDark ? "true" : "false") +
+      '" aria-label="' + ariaText + '" title="' + ariaText + '">' +
+      (isDark ? ICONS.sun : ICONS.moon) +
+      '<span class="theme-toggle-label">' + nextLabel + "</span>" +
+      "</button>"
+    );
+  }
+
+  function mountThemeToggle(container, options) {
+    if (!container) return null;
+    var existing = container.querySelector("[data-theme-toggle]");
+    if (!existing) {
+      var temp = document.createElement("div");
+      temp.innerHTML = renderThemeToggleHtml((options && options.id) || "hpg-theme-toggle");
+      existing = temp.firstChild;
+      if (options && options.prepend && container.firstChild) {
+        container.insertBefore(existing, container.firstChild);
+      } else {
+        container.appendChild(existing);
+      }
+    }
+    if (!existing.dataset.themeBound) {
+      existing.dataset.themeBound = "1";
+      existing.addEventListener("click", function () {
+        toggleTheme();
+      });
+    }
+    refreshThemeToggleButtons(getSavedOrPreferredTheme());
+    return existing;
+  }
+
+  // Apply initial theme immediately when ui.js evaluates
+  setTheme(getSavedOrPreferredTheme(), { persist: false });
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", function (ev) {
+      if (ev && ev.key === THEME_STORAGE_KEY && (ev.newValue === "dark" || ev.newValue === "light")) {
+        setTheme(ev.newValue, { persist: false });
+      }
+    });
+  }
 
   function escapeHtml(str) {
     return String(str == null ? "" : str)
@@ -496,25 +600,41 @@
               "</div>"
             : "";
 
+        var assetVersionSuffix =
+          typeof window !== "undefined" && window.__HPG_ASSET_V__
+            ? "?v=" + encodeURIComponent(window.__HPG_ASSET_V__)
+            : "";
+
         topbarRoot.innerHTML =
           '<header class="topbar">' +
           '<div class="topbar-inner">' +
           '<div class="topbar-brand">' +
           menuButton +
           '<a class="dealership-name" href="dashboard.html">' +
-          '<img class="dealership-logo" src="../assets/img/hp-gas-logo.png" alt="HP Gas logo">' +
+          '<img class="dealership-logo" src="../assets/img/hp-gas-logo.png' +
+          assetVersionSuffix +
+          '" alt="HP Gas logo" width="43" height="58" decoding="async">' +
           "<span>" +
           escapeHtml(dealership.name) +
           "</span>" +
           "</a>" +
           "</div>" +
           '<div class="topbar-actions">' +
+          renderThemeToggleHtml("hpg-theme-toggle") +
           roleSwitcherMarkup +
           userSummary +
           "</div>" +
           "</div>" +
           "</header>" +
           portalBanner;
+
+        var themeBtn = document.getElementById("hpg-theme-toggle");
+        if (themeBtn && !themeBtn.dataset.themeBound) {
+          themeBtn.dataset.themeBound = "1";
+          themeBtn.addEventListener("click", function () {
+            toggleTheme();
+          });
+        }
 
         var exitPortalBtn = document.getElementById("hpg-exit-portal-btn");
         if (exitPortalBtn) {
@@ -707,6 +827,10 @@
     showConfirmDialog: showConfirmDialog,
     renderPrototypeStrip: renderPrototypeStrip,
     renderFooter: renderFooter,
+    getTheme: getSavedOrPreferredTheme,
+    setTheme: setTheme,
+    toggleTheme: toggleTheme,
+    mountThemeToggle: mountThemeToggle,
     initShell: initShell
   };
 })();

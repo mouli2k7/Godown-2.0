@@ -49,9 +49,22 @@ function formatDateOnly(val) {
   return String(val).slice(0, 10);
 }
 
+function getIstDayUtcBounds(dateStr) {
+  const target = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr)) ? String(dateStr) : getIstDateString();
+  const midnightIstAsUtcMs = Date.parse(`${target}T00:00:00.000Z`);
+  const startMs = midnightIstAsUtcMs - IST_OFFSET_MS;
+  const endMs = startMs + 24 * 60 * 60 * 1000;
+  return {
+    dateStr: target,
+    startIso: new Date(startMs).toISOString(),
+    endIso: new Date(endMs).toISOString()
+  };
+}
+
 module.exports = {
   IST_TIMEZONE,
   getIstDateString,
   formatIstDateTime,
-  formatDateOnly
+  formatDateOnly,
+  getIstDayUtcBounds
 };

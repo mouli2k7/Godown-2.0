@@ -32,10 +32,13 @@ async function createSession(pool, userId, secret, ttlMs, options = {}) {
     );
   }
 
+  // Prune expired sessions opportunistically (fail-open for test mocks without matching regex)
+  await pool.query("DELETE FROM sessions WHERE expires_at <= NOW()").catch(() => {});
+
   return { rawToken, expiresAt };
 }
 
-async function findSessionUser(pool, rawToken, secret, rawPortalToken = "") {
+async function findSessionUser(pool, rawToken, secret, rawPortalToken = "", options = {}) {
   if (!rawToken) {
     return null;
   }
@@ -55,16 +58,33 @@ async function findSessionUser(pool, rawToken, secret, rawPortalToken = "") {
     return null;
   }
 
+  const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+  if (!findSessionUser._touchCache) {
+    findSessionUser._touchCache = new Map();
+  }
+  const touchCache = findSessionUser._touchCache;
   const row = result.rows[0];
   if (row.max_idle_minutes && Number(row.max_idle_minutes) > 0 && row.last_activity_at) {
     const idleLimitMs = Number(row.max_idle_minutes) * 60 * 1000;
     const lastMs = new Date(row.last_activity_at).getTime();
-    if (Date.now() - lastMs > idleLimitMs) {
+    const nowMs = Date.now();
+    if (nowMs - lastMs > idleLimitMs) {
+      touchCache.delete(sid);
       await pool.query("DELETE FROM sessions WHERE sid = $1", [sid]).catch(() => {});
       return null;
     }
-    if (Date.now() - lastMs > 60 * 1000) {
-      await pool.query("UPDATE sessions SET last_activity_at = NOW() WHERE sid = $1", [sid]).catch(() => {});
+    const lastTouchCached = touchCache.get(sid) || 0;
+    if (nowMs - lastMs > SESSION_TOUCH_INTERVAL_MS && nowMs - lastTouchCached > SESSION_TOUCH_INTERVAL_MS) {
+      if (touchCache.size >= 500) {
+        touchCache.clear();
+      }
+      touchCache.set(sid, nowMs);
+      await pool
+        .query(
+          "UPDATE sessions SET last_activity_at = NOW() WHERE sid = $1 AND (last_activity_at IS NULL OR last_activity_at < NOW() - INTERVAL '5 minutes')",
+          [sid]
+        )
+        .catch(() => {});
     }
   }
 
@@ -126,41 +146,43 @@ async function findSessionUser(pool, rawToken, secret, rawPortalToken = "") {
       }
     }
 
-    try {
-      const switchRes = await pool.query(
-        `SELECT tu.id, tu.employee_code, tu.name, tu.username, tu.role, tu.phone, tu.active, tu.joined_date, tu.created_at
-         FROM session_portal_switches sps
-         JOIN users tu ON tu.id = sps.target_user_id
-         WHERE sps.sid = $1
-           AND tu.active = TRUE`,
-        [sid]
-      );
-      if (switchRes.rows.length > 0) {
-        const target = switchRes.rows[0];
-        return {
-          id: target.id,
-          dbId: target.id,
-          employeeCode: target.employee_code,
-          name: target.name,
-          username: target.username,
-          role: target.role,
-          phone: target.phone || "",
-          active: target.active,
-          joinedDate: formatDateOnly(target.joined_date || target.created_at),
-          createdAt: target.created_at,
-          impersonatedBy: {
-            id: adminUser.id,
-            dbId: adminUser.dbId,
-            employeeCode: adminUser.employeeCode,
-            name: adminUser.name,
-            username: adminUser.username,
-            role: adminUser.role
-          }
-        };
-      }
-    } catch (err) {
-      if (!isMissingProfileSchemaOrMockErr(err)) {
-        throw err;
+    if (options.checkPortalSwitch) {
+      try {
+        const switchRes = await pool.query(
+          `SELECT tu.id, tu.employee_code, tu.name, tu.username, tu.role, tu.phone, tu.active, tu.joined_date, tu.created_at
+           FROM session_portal_switches sps
+           JOIN users tu ON tu.id = sps.target_user_id
+           WHERE sps.sid = $1
+             AND tu.active = TRUE`,
+          [sid]
+        );
+        if (switchRes.rows.length > 0) {
+          const target = switchRes.rows[0];
+          return {
+            id: target.id,
+            dbId: target.id,
+            employeeCode: target.employee_code,
+            name: target.name,
+            username: target.username,
+            role: target.role,
+            phone: target.phone || "",
+            active: target.active,
+            joinedDate: formatDateOnly(target.joined_date || target.created_at),
+            createdAt: target.created_at,
+            impersonatedBy: {
+              id: adminUser.id,
+              dbId: adminUser.dbId,
+              employeeCode: adminUser.employeeCode,
+              name: adminUser.name,
+              username: adminUser.username,
+              role: adminUser.role
+            }
+          };
+        }
+      } catch (err) {
+        if (!isMissingProfileSchemaOrMockErr(err)) {
+          throw err;
+        }
       }
     }
   }

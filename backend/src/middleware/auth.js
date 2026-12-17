@@ -11,7 +11,11 @@ function escapeHtml(str) {
 }
 
 function isApiRequest(req) {
-  return req.path.startsWith("/api/");
+  return Boolean(
+    (req.originalUrl && req.originalUrl.startsWith("/api/")) ||
+      (req.baseUrl && req.baseUrl.startsWith("/api")) ||
+      req.path.startsWith("/api/")
+  );
 }
 
 function renderStatusHtml({ title, heading, subtitle, message, actionHref, actionLabel }) {
@@ -21,6 +25,7 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(title)} — Rajahmundry Gas Company</title>
+  <script>(function(){try{var t=localStorage.getItem("hpg_theme")||((window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches)?"dark":"light");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(e){}})();</script>
   <link rel="stylesheet" href="/assets/css/tokens.css">
   <link rel="stylesheet" href="/assets/css/base.css">
   <link rel="stylesheet" href="/assets/css/components.css">
@@ -32,7 +37,7 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
   </div>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="dealership-name" href="/pages/login.html"><img class="dealership-logo" src="/assets/img/hp-gas-logo.png" alt="HP Gas logo"><span>Rajahmundry Gas Company</span></a>
+      <a class="dealership-name" href="/pages/login.html"><img class="dealership-logo" src="/assets/img/hp-gas-logo.png" alt="HP Gas logo" width="43" height="58" decoding="async"><span>Rajahmundry Gas Company</span></a>
     </div>
   </header>
   <main class="container">
@@ -51,12 +56,25 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
 </html>`;
 }
 
+const SESSION_FREE_PATHS = new Set([
+  "/api/auth/csrf",
+  "/api/auth/login",
+  "/api/auth/login/verify-2fa"
+]);
+
 function attachSessionUser({ pool, sessionSecret, cookieName }) {
   return async function sessionMiddleware(req, res, next) {
     try {
+      if (SESSION_FREE_PATHS.has(req.path)) {
+        req.user = null;
+        return next();
+      }
       const token = req.cookies ? req.cookies[cookieName] : null;
       const portalToken = req.get("x-portal-token") || "";
-      req.user = token ? await findSessionUser(pool, token, sessionSecret, portalToken) : null;
+      const checkPortalSwitch = Boolean(req.cookies && req.cookies.hpg_ps === "1");
+      req.user = token
+        ? await findSessionUser(pool, token, sessionSecret, portalToken, { checkPortalSwitch })
+        : null;
       next();
     } catch (err) {
       next(err);
@@ -73,6 +91,8 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: "Sign in required." });
   }
 
+  res.setHeader("Cache-Control", "private, no-store");
+  res.vary("Cookie");
   return res.status(401).send(
     renderStatusHtml({
       title: "Sign in required",
@@ -97,6 +117,8 @@ function requireRole(...allowedRoles) {
       }
 
       const roleName = getRoleLabel(req.user.role);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.vary("Cookie");
       return res.status(403).send(
         renderStatusHtml({
           title: "No access",

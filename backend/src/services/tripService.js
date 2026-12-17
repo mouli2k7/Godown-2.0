@@ -1,5 +1,17 @@
 const { insertAuditLog } = require("./auditService");
-const { getIstDateString } = require("../utils/dateIst");
+const { getIstDateString, getIstDayUtcBounds } = require("../utils/dateIst");
+const { parsePagination } = require("../utils/pagination");
+
+const TRIP_COLUMNS = `
+  id, trip_code, delivery_agent_id, dispatch_at, full_dispatched,
+  dispatch_recorded_by, dispatch_confirmation_status, dispatch_verification_method,
+  dispatch_manual_reason, dispatch_confirmed_by, dispatch_confirmed_at, dispatch_ledger_entry_id,
+  return_at, empty_returned, full_returned_undelivered, delivered_count, trip_duration_minutes,
+  return_recorded_by, return_confirmation_status, return_verification_method, return_manual_reason,
+  return_confirmed_by, return_confirmed_at, return_exception_note, undelivered_reason,
+  return_full_ledger_entry_id, return_empty_ledger_entry_id,
+  is_corrected, correction_count, last_corrected_at, status, created_at
+`;
 const {
   parsePositiveInt,
   parseNonNegativeInt,
@@ -260,10 +272,141 @@ async function listTrips(pool, actor, filters = {}) {
     }
   }
 
-  const [tripsRes, userMap] = await Promise.all([
-    pool.query("SELECT * FROM trips ORDER BY COALESCE(dispatch_at, created_at) DESC, id DESC"),
-    loadUserMap(pool)
-  ]);
+  const { limit, offset } = parsePagination(filters, { defaultLimit: 200, maxLimit: 500 });
+  const { startIso: todayStartIso, endIso: todayEndIso } = getIstDayUtcBounds();
+  const userMap = await loadUserMap(pool);
+
+  const agents = Array.from(userMap.values())
+    .filter((u) => u.role === "delivery")
+    .map((u) => ({
+      id: Number(u.id),
+      employeeCode: u.employee_code,
+      name: u.name,
+      active: Boolean(u.active)
+    }));
+
+  try {
+    const sumWhere = actor.role === "delivery" ? "WHERE delivery_agent_id = $3" : "";
+    const sumParams =
+      actor.role === "delivery"
+        ? [todayStartIso, todayEndIso, Number(actor.id)]
+        : [todayStartIso, todayEndIso];
+
+    const where = [];
+    const params = [];
+    if (actor.role === "delivery") {
+      params.push(Number(actor.id));
+      where.push(`delivery_agent_id = $${params.length}`);
+    } else if (filters.agentId && filters.agentId !== "all") {
+      const target = String(filters.agentId).trim().toLowerCase();
+      let matchedAgentId = null;
+      for (const u of userMap.values()) {
+        if (String(u.id) === target || String(u.employee_code || "").toLowerCase() === target) {
+          matchedAgentId = Number(u.id);
+          break;
+        }
+      }
+      if (matchedAgentId === null) {
+        where.push("1 = 0");
+      } else {
+        params.push(matchedAgentId);
+        where.push(`delivery_agent_id = $${params.length}`);
+      }
+    }
+    if (filters.status && filters.status !== "all") {
+      params.push(String(filters.status).trim());
+      where.push(`status = $${params.length}`);
+    }
+    if (filters.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateFrom).trim())) {
+      params.push(getIstDayUtcBounds(String(filters.dateFrom).trim()).startIso);
+      where.push(`COALESCE(dispatch_at, created_at) >= $${params.length}::timestamptz`);
+    }
+    if (filters.dateTo && /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateTo).trim())) {
+      params.push(getIstDayUtcBounds(String(filters.dateTo).trim()).endIso);
+      where.push(`COALESCE(dispatch_at, created_at) < $${params.length}::timestamptz`);
+    }
+    if (filters.search) {
+      const q = String(filters.search).trim().toLowerCase();
+      const matchedAgentIds = [];
+      for (const u of userMap.values()) {
+        if (
+          (u.name && u.name.toLowerCase().includes(q)) ||
+          (u.employee_code && u.employee_code.toLowerCase().includes(q))
+        ) {
+          matchedAgentIds.push(Number(u.id));
+        }
+      }
+      const pIdx = params.length + 1;
+      params.push(`%${q}%`);
+      const orParts = [
+        `LOWER(COALESCE(trip_code, '')) LIKE $${pIdx}`,
+        `LOWER(COALESCE(return_exception_note, '')) LIKE $${pIdx}`,
+        `LOWER(COALESCE(status, '')) LIKE $${pIdx}`
+      ];
+      if (matchedAgentIds.length > 0) {
+        params.push(matchedAgentIds);
+        orParts.push(`delivery_agent_id = ANY($${params.length}::int[])`);
+      }
+      where.push(`(${orParts.join(" OR ")})`);
+    }
+
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    params.push(limit + 1);
+    const limitParam = `$${params.length}`;
+    params.push(offset);
+    const offsetParam = `$${params.length}`;
+
+    const [sumRes, tripsRes] = await Promise.all([
+      pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE status = 'open')::int AS open_count,
+           COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
+           COUNT(*) FILTER (WHERE status IN ('returned', 'returned_with_exception') AND COALESCE(return_at, created_at) >= $1::timestamptz AND COALESCE(return_at, created_at) < $2::timestamptz)::int AS returned_today_count,
+           COALESCE(SUM(COALESCE(delivered_count, CASE WHEN full_returned_undelivered IS NOT NULL THEN full_dispatched - full_returned_undelivered ELSE 0 END)) FILTER (WHERE status IN ('returned', 'returned_with_exception') AND COALESCE(return_at, created_at) >= $1::timestamptz AND COALESCE(return_at, created_at) < $2::timestamptz), 0)::int AS delivered_today_count,
+           COUNT(*) FILTER (WHERE status = 'returned_with_exception')::int AS exceptions_count
+         FROM trips
+         ${sumWhere}`,
+        sumParams
+      ),
+      pool.query(
+        `SELECT ${TRIP_COLUMNS}
+         FROM trips
+         ${whereSql}
+         ORDER BY COALESCE(dispatch_at, created_at) DESC, id DESC
+         LIMIT ${limitParam} OFFSET ${offsetParam}`,
+        params
+      )
+    ]);
+
+    const s = sumRes.rows[0];
+    if (s && Object.prototype.hasOwnProperty.call(s, "open_count")) {
+      const hasMore = tripsRes.rows.length > limit;
+      const rows = hasMore ? tripsRes.rows.slice(0, limit) : tripsRes.rows;
+      return {
+        status: 200,
+        trips: rows.map((row) => formatTripRow(row, userMap)),
+        summary: {
+          openCount: Number(s.open_count || 0),
+          pendingCount: Number(s.pending_count || 0),
+          returnedTodayCount: Number(s.returned_today_count || 0),
+          deliveredTodayCount: Number(s.delivered_today_count || 0),
+          exceptionsCount: Number(s.exceptions_count || 0)
+        },
+        agents,
+        limit,
+        offset,
+        hasMore
+      };
+    }
+  } catch (err) {
+    if (!/(Unsupported query|Unhandled.*SQL)/i.test(String(err && err.message))) {
+      throw err;
+    }
+  }
+
+  const tripsRes = await pool.query(
+    "SELECT * FROM trips ORDER BY COALESCE(dispatch_at, created_at) DESC, id DESC"
+  );
 
   let trips = tripsRes.rows.map((row) => formatTripRow(row, userMap));
 
@@ -326,16 +469,16 @@ async function listTrips(pool, actor, filters = {}) {
     });
   }
 
-  const agents = Array.from(userMap.values())
-    .filter((u) => u.role === "delivery")
-    .map((u) => ({
-      id: Number(u.id),
-      employeeCode: u.employee_code,
-      name: u.name,
-      active: Boolean(u.active)
-    }));
-
-  return { status: 200, trips, summary, agents };
+  const hasMore = offset + limit < trips.length;
+  return {
+    status: 200,
+    trips: trips.slice(offset, offset + limit),
+    summary,
+    agents,
+    limit,
+    offset,
+    hasMore
+  };
 }
 
 async function getTripDetail(pool, actor, idParam) {
@@ -357,24 +500,58 @@ async function getTripDetail(pool, actor, idParam) {
     tripRow.dispatch_ledger_entry_id,
     tripRow.return_full_ledger_entry_id,
     tripRow.return_empty_ledger_entry_id
-  ].filter(Boolean);
+  ]
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v) && v > 0);
+
+  const fetchScopedLedger = async () => {
+    try {
+      const sql = ledgerIds.length
+        ? `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                  quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                  recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                  notes, created_at
+           FROM stock_ledger_entries
+           WHERE related_trip_id = $1 OR id = ANY($2::int[])
+           ORDER BY occurred_at ASC, id ASC`
+        : `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                  quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                  recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                  notes, created_at
+           FROM stock_ledger_entries
+           WHERE related_trip_id = $1
+           ORDER BY occurred_at ASC, id ASC`;
+      const params = ledgerIds.length ? [trip.tripCode, ledgerIds] : [trip.tripCode];
+      return await pool.query(sql, params);
+    } catch (err) {
+      if (!/(Unsupported query|Unhandled.*SQL)/i.test(String(err && err.message))) {
+        throw err;
+      }
+      return pool.query(
+        `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
+                quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
+                recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
+                notes, created_at
+         FROM stock_ledger_entries
+         ORDER BY occurred_at ASC, id ASC`
+      );
+    }
+  };
 
   const [ledgerRes, revRes, pendingRes] = await Promise.all([
-    pool.query(
-      `SELECT id, transaction_id, movement_type, cylinder_status, from_category, to_category,
-              quantity, occurred_at, related_employee_id, related_trip_id, confirmation_status,
-              recorded_by, audit_ref, count_id, entry_kind, reverses_entry_id, correction_request_id,
-              notes, created_at
-       FROM stock_ledger_entries
-       ORDER BY occurred_at ASC, id ASC`
-    ),
-    pool.query(
-      `SELECT *
-       FROM trip_revisions
-       WHERE trip_id = $1
-       ORDER BY applied_at DESC, id DESC`,
-      [Number(tripRow.id)]
-    ),
+    fetchScopedLedger(),
+    tripRow.is_corrected
+      ? pool.query(
+          `SELECT id, correction_request_id, field_name, old_value, new_value,
+                  old_delivered_count, new_delivered_count, old_status, new_status,
+                  reversing_transaction_id, replacement_transaction_id,
+                  requested_by, approved_by, reason, review_comment, applied_at
+           FROM trip_revisions
+           WHERE trip_id = $1
+           ORDER BY applied_at DESC, id DESC`,
+          [Number(tripRow.id)]
+        )
+      : Promise.resolve({ rows: [] }),
     pool.query(
       `SELECT id, request_code, field_name, original_value, proposed_value, reason, requested_by, requested_at, status
        FROM correction_requests
