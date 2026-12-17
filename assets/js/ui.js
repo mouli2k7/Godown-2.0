@@ -600,13 +600,20 @@
               "</div>"
             : "";
 
+        var assetVersionSuffix =
+          typeof window !== "undefined" && window.__HPG_ASSET_V__
+            ? "?v=" + encodeURIComponent(window.__HPG_ASSET_V__)
+            : "";
+
         topbarRoot.innerHTML =
           '<header class="topbar">' +
           '<div class="topbar-inner">' +
           '<div class="topbar-brand">' +
           menuButton +
           '<a class="dealership-name" href="dashboard.html">' +
-          '<img class="dealership-logo" src="../assets/img/hp-gas-logo.png" alt="HP Gas logo">' +
+          '<img class="dealership-logo" src="../assets/img/hp-gas-logo.png' +
+          assetVersionSuffix +
+          '" alt="HP Gas logo" width="43" height="58" decoding="async">' +
           "<span>" +
           escapeHtml(dealership.name) +
           "</span>" +

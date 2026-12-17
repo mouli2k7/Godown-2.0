@@ -11,7 +11,11 @@ function escapeHtml(str) {
 }
 
 function isApiRequest(req) {
-  return req.path.startsWith("/api/");
+  return Boolean(
+    (req.originalUrl && req.originalUrl.startsWith("/api/")) ||
+      (req.baseUrl && req.baseUrl.startsWith("/api")) ||
+      req.path.startsWith("/api/")
+  );
 }
 
 function renderStatusHtml({ title, heading, subtitle, message, actionHref, actionLabel }) {
@@ -33,7 +37,7 @@ function renderStatusHtml({ title, heading, subtitle, message, actionHref, actio
   </div>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="dealership-name" href="/pages/login.html"><img class="dealership-logo" src="/assets/img/hp-gas-logo.png" alt="HP Gas logo"><span>Rajahmundry Gas Company</span></a>
+      <a class="dealership-name" href="/pages/login.html"><img class="dealership-logo" src="/assets/img/hp-gas-logo.png" alt="HP Gas logo" width="43" height="58" decoding="async"><span>Rajahmundry Gas Company</span></a>
     </div>
   </header>
   <main class="container">

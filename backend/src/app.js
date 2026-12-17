@@ -110,7 +110,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
       );
     // Inject non-blocking font preloads and early theme init right before the first stylesheet.
     const themeBoot =
-      `<script>(function(){try{var t=localStorage.getItem("hpg_theme")||((window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches)?"dark":"light");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(e){}})();</script>\n  `;
+      `<script>window.__HPG_ASSET_V__="${assetVersionTag}";(function(){try{var t=localStorage.getItem("hpg_theme")||((window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches)?"dark":"light");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(e){}})();</script>\n  `;
     const preloadBlock =
       themeBoot +
       `<link rel="preload" href="${prefix}assets/fonts/source-sans-3-400.woff2" as="font" type="font/woff2" crossorigin>\n  ` +
@@ -119,8 +119,18 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     return out;
   }
 
-  function readCachedAsset(absPath, { minifyCss = false, transformHtml = false, isRootIndex = false } = {}) {
-    const cacheKey = `${absPath}|${minifyCss ? "mincss" : ""}|${transformHtml ? "html" : ""}`;
+  function injectBootUserInHead(htmlText, bootScript) {
+    if (/<\/head>/i.test(htmlText)) {
+      return htmlText.replace(/<\/head>/i, (m) => bootScript + m);
+    }
+    return htmlText.replace(/<\/body>/i, (m) => bootScript + m);
+  }
+
+  function readCachedAsset(
+    absPath,
+    { minifyCss = false, transformHtml = false, isRootIndex = false, injectNullBootUser = false } = {}
+  ) {
+    const cacheKey = `${absPath}|${minifyCss ? "mincss" : ""}|${transformHtml ? "html" : ""}|${injectNullBootUser ? "anon" : ""}`;
     const stat = config.isProduction ? null : fs.statSync(absPath);
     const cached = textFileCache.get(cacheKey);
     if (cached && (config.isProduction || cached.mtimeMs === stat.mtimeMs)) {
@@ -130,7 +140,11 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     if (minifyCss) {
       raw = Buffer.from(minifyCssText(raw.toString("utf8")), "utf8");
     } else if (transformHtml) {
-      raw = Buffer.from(transformServedHtml(raw.toString("utf8"), isRootIndex), "utf8");
+      let html = transformServedHtml(raw.toString("utf8"), isRootIndex);
+      if (injectNullBootUser) {
+        html = injectBootUserInHead(html, `<script>window.__HPG_BOOT_USER__=null;</script>\n`);
+      }
+      raw = Buffer.from(html, "utf8");
     }
     const gzip = zlib.gzipSync(raw, { level: 6 });
     const etag = `"${raw.length.toString(16)}-${(stat ? stat.mtimeMs : 1).toString(16)}"`;
@@ -139,8 +153,13 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     return entry;
   }
 
-  function sendOptimizedTextFile(req, res, absPath, { contentType, cacheControl, minifyCss, transformHtml, isRootIndex }) {
-    const entry = readCachedAsset(absPath, { minifyCss, transformHtml, isRootIndex });
+  function sendOptimizedTextFile(
+    req,
+    res,
+    absPath,
+    { contentType, cacheControl, minifyCss, transformHtml, isRootIndex, injectNullBootUser }
+  ) {
+    const entry = readCachedAsset(absPath, { minifyCss, transformHtml, isRootIndex, injectNullBootUser });
     res.setHeader("Content-Type", contentType);
     res.setHeader("Cache-Control", cacheControl);
     res.setHeader("ETag", entry.etag);
@@ -243,7 +262,8 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
         contentType: "text/html; charset=utf-8",
         cacheControl: "private, no-cache",
         transformHtml: true,
-        isRootIndex
+        isRootIndex,
+        injectNullBootUser: true
       });
     }
 
@@ -254,7 +274,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     }
     const safeJson = JSON.stringify(bootPayload).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
     const bootScript = `<script>window.__HPG_BOOT_USER__=${safeJson};</script>\n`;
-    const htmlWithUser = entry.raw.toString("utf8").replace(/<\/body>/i, (m) => bootScript + m);
+    const htmlWithUser = injectBootUserInHead(entry.raw.toString("utf8"), bootScript);
     const rawBuf = Buffer.from(htmlWithUser, "utf8");
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");

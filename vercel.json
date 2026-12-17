@@ -1,6 +1,5 @@
 {
   "version": 2,
-  "regions": ["hnd1"],
   "functions": {
     "api/index.js": {
       "includeFiles": "{index.html,pages/**,assets/**,backend/**,database/**}"
@@ -13,14 +12,14 @@
       "headers": {
         "Cache-Control": "public, max-age=31536000, immutable"
       },
-      "continue": true
+      "dest": "/assets/$1"
     },
     {
       "src": "^/assets/fonts/(.*)$",
       "headers": {
         "Cache-Control": "public, max-age=2592000, immutable"
       },
-      "continue": true
+      "dest": "/assets/$1"
     },
     {
       "src": "^/assets/(.*)$",

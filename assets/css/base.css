@@ -30,7 +30,6 @@ body {
 /* Large centered watermark across every page for all users */
 html[data-theme="dark"] body::after {
   opacity: 0.04;
-  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.25));
 }
 
 img, svg {
@@ -167,10 +166,19 @@ a:hover {
 }
 
 /* Top bar */
+#app-brand-rule {
+  min-height: 4px;
+}
+
+#app-topbar {
+  min-height: 75px;
+}
+
 .topbar {
   background-color: var(--paper);
   border-bottom: 1px solid var(--border);
   padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3);
+  min-height: 75px;
 }
 
 .topbar-inner {
@@ -243,6 +251,11 @@ html[data-theme="dark"] .dealership-logo {
 }
 
 @media (max-width: 639px) {
+  #app-topbar,
+  .topbar {
+    min-height: 61px;
+  }
+
   .dealership-name {
     gap: var(--space-2);
     font-size: 1.15rem;
@@ -250,6 +263,7 @@ html[data-theme="dark"] .dealership-logo {
 
   .dealership-logo {
     height: 44px;
+    width: 33px;
   }
 }
 
@@ -547,12 +561,17 @@ html[data-theme="dark"] .dealership-logo {
 }
 
 /* Footer */
+#app-footer {
+  min-height: 52px;
+}
+
 .site-footer {
   border-top: 1px solid var(--border);
   background-color: var(--paper-tint);
   padding: var(--space-4);
   font-size: 0.8125rem;
   color: var(--ink-muted);
+  min-height: 52px;
 }
 
 .site-footer-inner {

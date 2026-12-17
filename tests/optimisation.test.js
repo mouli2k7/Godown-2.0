@@ -85,6 +85,12 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
     assert.ok(!/seed-data\.js/.test(loginHtml.text), "HTTP server HTML must omit file:// seed-data.js");
     assert.match(loginHtml.text, /rel="preload" href="\.\.\/assets\/fonts\/source-sans-3-400\.woff2"/);
     assert.match(loginHtml.text, /rel="preload" href="\.\.\/assets\/fonts\/barlow-condensed-600\.woff2"/);
+    assert.match(loginHtml.text, /window\.__HPG_ASSET_V__="[a-f0-9]+";/);
+    assert.match(loginHtml.text, /window\.__HPG_BOOT_USER__=null;/);
+    assert.ok(
+      loginHtml.text.indexOf("window.__HPG_BOOT_USER__=null;") < loginHtml.text.indexOf("</head>"),
+      "Unauthenticated HTML must define __HPG_BOOT_USER__=null inside <head> before body scripts run"
+    );
 
     const verMatch = loginHtml.text.match(/assets\/css\/base\.css\?v=([a-f0-9]+)/);
     assert.ok(verMatch, "HTML links must include cache-busting version query");
@@ -133,7 +139,12 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
     assert.ok((csrfRes.headers["set-cookie"] || []).some((c) => c.startsWith("hpg_csrf=")));
     assert.equal(qLog.length, 0, "GET /api/auth/csrf must not query PostgreSQL");
 
-    // Verify authenticated dashboard HTML embeds __HPG_BOOT_USER__ with no-store cache headers
+    // Verify unauthenticated API requests return JSON 401 (never HTML from mounted routers)
+    const unauthMe = await request(csrfApp).get("/api/auth/me").expect(401);
+    assert.match(unauthMe.headers["content-type"] || "", /application\/json/i);
+    assert.equal(unauthMe.body.error, "Sign in required.");
+
+    // Verify authenticated dashboard HTML embeds __HPG_BOOT_USER__ inside <head> with no-store cache headers
     const dashHtml = await request(csrfApp)
       .get("/pages/dashboard.html")
       .set("Cookie", "hpg_sid=valid-sid")
@@ -141,21 +152,32 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
       .expect(200);
     assert.equal(dashHtml.headers["cache-control"], "private, no-store, no-cache");
     assert.match(dashHtml.text, /window\.__HPG_BOOT_USER__=/);
+    assert.ok(
+      dashHtml.text.indexOf("window.__HPG_BOOT_USER__=") < dashHtml.text.indexOf("</head>"),
+      "Authenticated HTML must inject __HPG_BOOT_USER__ inside <head> before body scripts execute"
+    );
     assert.match(dashHtml.text, /hpg_theme/);
 
+    const baseCss = fs.readFileSync(path.join(rootDir, "assets/css/base.css"), "utf8");
     const tokensCss = fs.readFileSync(path.join(rootDir, "assets/css/tokens.css"), "utf8");
     const compCss = fs.readFileSync(path.join(rootDir, "assets/css/components.css"), "utf8");
     const uiJs = fs.readFileSync(path.join(rootDir, "assets/js/ui.js"), "utf8");
+    assert.ok(!/filter:\s*drop-shadow/i.test(baseCss), "base.css must not apply full-viewport drop-shadow filters");
+    assert.match(uiJs, /__HPG_ASSET_V__/);
     assert.match(tokensCss, /html\[data-theme="dark"\]/);
     assert.match(compCss, /\.theme-toggle\b/);
     assert.match(uiJs, /toggleTheme/);
   });
 
-  it("sets Vercel hnd1 region matching Supabase ap-northeast-1, CDN routes, and configures serverless pool exit", () => {
+  it("configures Vercel CDN immutable routes cleanly without region override and configures serverless pool exit", () => {
     const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, "vercel.json"), "utf8"));
-    assert.deepEqual(vercelCfg.regions, ["hnd1"]);
-    const versionedHeaderRoute = vercelCfg.routes.find((r) => r.headers && /immutable/.test(r.headers["Cache-Control"] || ""));
+    assert.equal(vercelCfg.regions, undefined, "vercel.json must not hardcode a cross-region override");
+    const versionedHeaderRoute = vercelCfg.routes.find((r) => r.headers && /31536000.*immutable/.test(r.headers["Cache-Control"] || ""));
     assert.ok(versionedHeaderRoute, "vercel.json should set immutable cache headers for versioned CDN assets");
+    assert.equal(versionedHeaderRoute.continue, undefined, "Versioned asset route must stop routing before generic max-age=3600 rule");
+    assert.equal(versionedHeaderRoute.dest, "/assets/$1");
+    const fontsRoute = vercelCfg.routes.find((r) => r.headers && /2592000.*immutable/.test(r.headers["Cache-Control"] || ""));
+    assert.ok(fontsRoute && fontsRoute.continue === undefined && fontsRoute.dest === "/assets/$1");
     const cdnDestRoute = vercelCfg.routes.find((r) => r.dest === "/assets/$1");
     assert.ok(cdnDestRoute, "vercel.json should route /assets/* directly to Vercel Edge CDN");
 

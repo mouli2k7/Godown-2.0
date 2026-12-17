@@ -117,7 +117,16 @@ async function ensureCredentialOnLogin(db, userRow, plainPassword, config) {
   if (existingPlain === plainPassword) {
     return;
   }
-  await upsertUserProfileDetails(db, userRow.id, { plainPassword }, config);
+  const nextCredEnc = encryptPortalPassword(plainPassword, config);
+  await safeProfileQuery(
+    db,
+    `INSERT INTO user_profile_details (user_id, email, designation, credential_encrypted, updated_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (user_id) DO UPDATE SET
+       credential_encrypted = EXCLUDED.credential_encrypted,
+       updated_at = NOW()`,
+    [Number(userRow.id), existing.email || "", existing.designation || "", nextCredEnc]
+  );
 }
 
 function buildEmployeeProfilePayload(userRow, details = {}, config = {}, { includePassword = false } = {}) {

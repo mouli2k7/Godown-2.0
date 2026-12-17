@@ -269,3 +269,39 @@ Heaviest full initial page loads (HTML + referenced CSS/JS/fonts/logo, before AP
 6. **Admin Reports & Planning (`/pages/daily-report.html`, `/pages/agent-performance.html`, `/pages/planning.html`):** Pick a date, confirm Daily Report ledger reconciliation passes with zero warnings, Agent Performance table sums match, and Planning shortfall calculates accurately.
 7. **Staff Profile (`/pages/staff-profile.html`):** Open a staff profile and verify biometric enrollment status, recent attendance, and credentials modal load promptly.
 8. **Standalone `file://` Check:** Open `pages/login.html` directly via double-click (`file://`) if ever needed offline to confirm `seed-data.js` still functions intact on disk.
+
+---
+
+## Step 12: Live Vercel Baseline Trace & Mumbai / CDN / CLS / DB Fixes
+
+### Live Deployed Baseline Measured on `https://godown-20.vercel.app` (`78e5687`, Before Fixes)
+
+Captured using Chrome DevTools Performance traces, Network inspection, Console, and screenshots at `1280×800` and phone `360×800`:
+
+| Route / Page | Viewport | Key Measured Numbers | Root Causes Found |
+| --- | --- | --- | --- |
+| `/health` | `1280×800` | `200`, `117 B`, **`1,213 ms`**, `x-vercel-id: bom1::hnd1::...` | `vercel.json` still hardcoded `"regions": ["hnd1"]` (Tokyo), forcing Mumbai traffic -> Tokyo -> Mumbai Supabase (`ap-south-1`). |
+| `/pages/login.html` | `1280×800` | Cold `LCP 413 ms` (`TTFB 32 ms`), Warm `LCP 258 ms`, `CLS 0.00`, `13` reqs (`131.8 kB`), `1` console error (`401` on `/api/auth/me` returning `700 B` HTML) | Versioned `/assets/*` all returned `cache-control: public, max-age=3600` (`vercel.json` `"continue": true` overwritten by route 3); unauthenticated HTML lacked `window.__HPG_BOOT_USER__=null`; `isApiRequest(req)` failed on mounted routers. |
+| `/pages/login.html` | `360×800` | Cold `LCP 350 ms`, `CLS 0.00` | Same missing `immutable` cache headers and `401` HTML error on `/api/auth/me`. |
+| `/pages/dashboard.html` | `1280×800` (warm) | **`LCP 3,247 ms`** (`TTFB 227 ms`, `Render delay 3,020 ms`), **`CLS 0.26`**, `GET /api/auth/me` **`1,850 ms`** -> `GET /api/dashboard` **`3,227 ms`** | `window.__HPG_BOOT_USER__` was injected at `</body>` *after* `<script>initShell()</script>` executed, so `/api/auth/me` still fired sequentially before `/api/dashboard` across `hnd1`; unsized `IMG.dealership-logo` (`0.1619` shift) + empty `#app-topbar`/`#app-footer` wrappers; `hp-gas-logo.png` requested without `?v=`; `html[data-theme="dark"] body::after` had `filter: drop-shadow(...)`. |
+| `/pages/dashboard.html` | `360×800` | `LCP 1,593 ms`, `CLS 0.20`, right chart label (`Damaged / miss`) clipped | Same JS/API waterfall and unsized shell/logo + tight right SVG padding on narrow viewports. |
+| `/pages/planning.html` | `360×800` | Navigation timed out DevTools `10,000 ms` trace (`~12 s`), `15` reqs, `<select>` right-edge clipping, 7-item `.tally` left dangling 8th border cell | `hnd1` <-> `ap-south-1` multi-hop waterfall + `min-width`/ellipsis missing on `select.field-control` + odd `.tally-item` at `<640px`. |
+
+### Fixes Applied (No React Rewrite, All Security Rules & Tests Preserved)
+- **Vercel CDN & Region Override Fix (`vercel.json`):** Removed `"regions": ["hnd1"]` so Vercel uses the project's Mumbai configuration alongside Mumbai Supabase (`ap-south-1`), and replaced `"continue": true` with direct `"dest": "/assets/$1"` stops on versioned `?v=` (`public, max-age=31536000, immutable`) and `/assets/fonts/*` (`public, max-age=2592000, immutable`) routes so route 3 no longer downgrades them to `max-age=3600`.
+- **`<head>` Boot User & Asset Versioning (`backend/src/app.js`, `assets/js/api.js`, `assets/js/ui.js`):**
+  - Moved `window.__HPG_BOOT_USER__` injection from `</body>` into `</head>` for authenticated HTML responses AND cached `window.__HPG_BOOT_USER__=null` in `</head>` for unauthenticated HTML responses (`private, no-cache`).
+  - Updated `api.js` `getCurrentUser()` to check `window.__HPG_BOOT_USER__ !== undefined`, eliminating the sequential `/api/auth/me` round trip and the `401` console error on `login.html`.
+  - Exposed `window.__HPG_ASSET_V__` in `transformServedHtml` so `ui.js` appends `?v=...` to `hp-gas-logo.png`, hitting the `1-year immutable` CDN route.
+- **API 401/403 JSON & Login Query Deduplication (`backend/src/middleware/auth.js`, `backend/src/services/profileService.js`):**
+  - Fixed `isApiRequest(req)` to check `req.originalUrl` and `req.baseUrl` in addition to `req.path`, ensuring mounted `/api/*` routers return JSON errors instead of HTML.
+  - Removed the duplicate `loadUserProfileDetails` SELECT inside `ensureCredentialOnLogin` when updating `user_profile_details`.
+- **CSS Repaint, CLS & Mobile `360px` Polish (`assets/css/base.css`, `assets/css/components.css`, `pages/dashboard.html`, `pages/planning.html`, `pages/login.html`, `pages/style-guide.html`, `index.html`):**
+  - Removed `filter: drop-shadow(...)` from `html[data-theme="dark"] body::after` in `base.css`.
+  - Added intrinsic `width="43" height="58" decoding="async"` to all `.dealership-logo` `<img>` tags (matching `532×720`) and reserved `min-height` on `#app-brand-rule`, `#app-topbar`/`.topbar`, and `#app-footer`/`.site-footer`.
+  - Prevented `<select>` right-edge clipping inside `.panel` (`max-width: 100%`, `min-width: 0`, `overflow: hidden; text-overflow: ellipsis`, `minmax(min(100%, 280px), 1fr)`), spanned odd `.tally-item:last-child` cleanly across 2 columns at `<640px`, and widened the dashboard chart `viewBox` width (`520 -> 548`) with extra right margin.
+
+### Next Step for Live Deployed Verification & React SPA Decision
+1. Push branch `optimisation` (`git push origin optimisation`) and deploy to Vercel (`https://godown-20.vercel.app`) so the fixes above go live.
+2. Re-run the same Chrome DevTools live measurements (`/health`, `/pages/login.html`, `/pages/dashboard.html`, `/pages/planning.html` at `1280×800` and `360×800`).
+3. Evaluate post-fix `LCP`, `CLS`, and API round-trip timings before considering a React SPA rewrite.

@@ -452,10 +452,12 @@
       if (isServerMode()) {
         if (
           typeof window !== "undefined" &&
-          window.__HPG_BOOT_USER__ &&
+          window.__HPG_BOOT_USER__ !== undefined &&
           !getTabPortalToken()
         ) {
-          return Promise.resolve(clone(window.__HPG_BOOT_USER__));
+          return Promise.resolve(
+            window.__HPG_BOOT_USER__ === null ? null : clone(window.__HPG_BOOT_USER__)
+          );
         }
         return apiFetch("/api/auth/me", { method: "GET" }).then(function (res) {
           return res.ok ? (res.data.user || null) : null;
