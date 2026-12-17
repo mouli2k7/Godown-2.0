@@ -3,7 +3,20 @@
   "version": "1.1.0",
   "private": true,
   "description": "HP Gas Dealership Operations Management System (Node.js, Express, PostgreSQL + Phase 1 prototype)",
+  "homepage": "https://github.com/mouli2k7/Godown-2.0#readme",
+  "bugs": {
+    "url": "https://github.com/mouli2k7/Godown-2.0/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mouli2k7/Godown-2.0.git"
+  },
+  "type": "commonjs",
   "main": "backend/src/server.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
   "scripts": {
     "start": "node backend/src/server.js",
     "migrate": "node backend/scripts/migrate.js",
