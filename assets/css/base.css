@@ -28,17 +28,9 @@ body {
 }
 
 /* Large centered watermark across every page for all users */
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 15;
-  background-image: url("../img/hp-gas-logo.png");
-  background-repeat: no-repeat;
-  background-position: center center;
-  background-size: min(68vw, 56vh, 420px) auto;
-  opacity: 0.06;
+html[data-theme="dark"] body::after {
+  opacity: 0.04;
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.25));
 }
 
 img, svg {
@@ -143,8 +135,8 @@ a:hover {
   position: absolute;
   left: -9999px;
   top: var(--space-2);
-  background: var(--blue-600);
-  color: var(--paper);
+  background: var(--brand-primary);
+  color: var(--on-brand);
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-control);
   font-weight: 600;
@@ -166,12 +158,12 @@ a:hover {
 
 .brand-rule-blue {
   width: 88%;
-  background-color: var(--blue-600);
+  background-color: var(--brand-primary);
 }
 
 .brand-rule-red {
   width: 12%;
-  background-color: var(--red-600);
+  background-color: var(--danger-fill);
 }
 
 /* Top bar */
@@ -242,6 +234,12 @@ a:hover {
   display: block;
   flex-shrink: 0;
   object-fit: contain;
+}
+
+html[data-theme="dark"] .dealership-logo {
+  background-color: rgba(255, 255, 255, 0.94);
+  padding: 2px 6px;
+  border-radius: 6px;
 }
 
 @media (max-width: 639px) {

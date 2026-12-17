@@ -108,8 +108,11 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
         /((?:href|src)=")((?:\.\.\/)?assets\/(?:css|js|img)\/[^"?#]+)(\?[^"#]*)?(")/gi,
         (_, p1, p2, _q, p4) => `${p1}${p2}?v=${assetVersionTag}${p4}`
       );
-    // Inject non-blocking font preloads for the 2 critical weights right before the first stylesheet.
+    // Inject non-blocking font preloads and early theme init right before the first stylesheet.
+    const themeBoot =
+      `<script>(function(){try{var t=localStorage.getItem("hpg_theme")||((window.matchMedia&&window.matchMedia("(prefers-color-scheme:dark)").matches)?"dark":"light");document.documentElement.setAttribute("data-theme",t==="dark"?"dark":"light");}catch(e){}})();</script>\n  `;
     const preloadBlock =
+      themeBoot +
       `<link rel="preload" href="${prefix}assets/fonts/source-sans-3-400.woff2" as="font" type="font/woff2" crossorigin>\n  ` +
       `<link rel="preload" href="${prefix}assets/fonts/barlow-condensed-600.woff2" as="font" type="font/woff2" crossorigin>\n  `;
     out = out.replace(/<link\s+rel="stylesheet"/i, (m) => preloadBlock + m);

@@ -141,6 +141,14 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
       .expect(200);
     assert.equal(dashHtml.headers["cache-control"], "private, no-store, no-cache");
     assert.match(dashHtml.text, /window\.__HPG_BOOT_USER__=/);
+    assert.match(dashHtml.text, /hpg_theme/);
+
+    const tokensCss = fs.readFileSync(path.join(rootDir, "assets/css/tokens.css"), "utf8");
+    const compCss = fs.readFileSync(path.join(rootDir, "assets/css/components.css"), "utf8");
+    const uiJs = fs.readFileSync(path.join(rootDir, "assets/js/ui.js"), "utf8");
+    assert.match(tokensCss, /html\[data-theme="dark"\]/);
+    assert.match(compCss, /\.theme-toggle\b/);
+    assert.match(uiJs, /toggleTheme/);
   });
 
   it("sets Vercel hnd1 region matching Supabase ap-northeast-1, CDN routes, and configures serverless pool exit", () => {
