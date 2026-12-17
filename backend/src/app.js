@@ -119,6 +119,17 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     return out;
   }
 
+  function serializeSafeInlineJson(value) {
+    return JSON.stringify(value)
+      .replace(/</g, "\\u003c")
+      .replace(/>/g, "\\u003e")
+      .replace(/&/g, "\\u0026")
+      .replace(/\//g, "\\u002f")
+      .replace(/'/g, "\\u0027")
+      .replace(/\u2028/g, "\\u2028")
+      .replace(/\u2029/g, "\\u2029");
+  }
+
   function injectBootUserInHead(htmlText, bootScript) {
     if (/<\/head>/i.test(htmlText)) {
       return htmlText.replace(/<\/head>/i, (m) => bootScript + m);
@@ -157,22 +168,27 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     req,
     res,
     absPath,
-    { contentType, cacheControl, minifyCss, transformHtml, isRootIndex, injectNullBootUser }
+    { contentType, cacheControl, minifyCss, transformHtml, isRootIndex, injectNullBootUser, noStore, varyCookie }
   ) {
     const entry = readCachedAsset(absPath, { minifyCss, transformHtml, isRootIndex, injectNullBootUser });
     res.setHeader("Content-Type", contentType);
     res.setHeader("Cache-Control", cacheControl);
-    res.setHeader("ETag", entry.etag);
-    if (req.headers["if-none-match"] === entry.etag) {
-      return res.status(304).end();
+    if (varyCookie) {
+      res.vary("Cookie");
+    }
+    if (!noStore) {
+      res.setHeader("ETag", entry.etag);
+      if (req.headers["if-none-match"] === entry.etag) {
+        return res.status(304).end();
+      }
     }
     const ae = String(req.headers["accept-encoding"] || "").toLowerCase();
     if (ae.includes("gzip") && entry.raw.length >= 512) {
       res.setHeader("Content-Encoding", "gzip");
-      res.setHeader("Vary", "Accept-Encoding");
-      return res.send(entry.gzip);
+      res.vary("Accept-Encoding");
+      return noStore ? res.end(entry.gzip) : res.send(entry.gzip);
     }
-    return res.send(entry.raw);
+    return noStore ? res.end(entry.raw) : res.send(entry.raw);
   }
 
   app.get("/assets/*", (req, res, next) => {
@@ -260,10 +276,12 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     if (!req.user) {
       return sendOptimizedTextFile(req, res, absPath, {
         contentType: "text/html; charset=utf-8",
-        cacheControl: "private, no-cache",
+        cacheControl: "private, no-store",
         transformHtml: true,
         isRootIndex,
-        injectNullBootUser: true
+        injectNullBootUser: true,
+        noStore: true,
+        varyCookie: true
       });
     }
 
@@ -272,20 +290,21 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     if (req.user.impersonatedBy) {
       bootPayload.impersonatedBy = req.user.impersonatedBy;
     }
-    const safeJson = JSON.stringify(bootPayload).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+    const safeJson = serializeSafeInlineJson(bootPayload);
     const bootScript = `<script>window.__HPG_BOOT_USER__=${safeJson};</script>\n`;
     const htmlWithUser = injectBootUserInHead(entry.raw.toString("utf8"), bootScript);
     const rawBuf = Buffer.from(htmlWithUser, "utf8");
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.setHeader("Cache-Control", "private, no-store, no-cache");
+    res.setHeader("Cache-Control", "private, no-store");
+    res.vary("Cookie");
     const ae = String(req.headers["accept-encoding"] || "").toLowerCase();
     if (ae.includes("gzip") && rawBuf.length >= 512) {
       res.setHeader("Content-Encoding", "gzip");
-      res.setHeader("Vary", "Accept-Encoding");
-      return res.send(zlib.gzipSync(rawBuf, { level: 6 }));
+      res.vary("Accept-Encoding");
+      return res.end(zlib.gzipSync(rawBuf, { level: 6 }));
     }
-    return res.send(rawBuf);
+    return res.end(rawBuf);
   }
 
   app.get("/index.html", (req, res) => {

@@ -91,6 +91,8 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: "Sign in required." });
   }
 
+  res.setHeader("Cache-Control", "private, no-store");
+  res.vary("Cookie");
   return res.status(401).send(
     renderStatusHtml({
       title: "Sign in required",
@@ -115,6 +117,8 @@ function requireRole(...allowedRoles) {
       }
 
       const roleName = getRoleLabel(req.user.role);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.vary("Cookie");
       return res.status(403).send(
         renderStatusHtml({
           title: "No access",

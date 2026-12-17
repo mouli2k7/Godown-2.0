@@ -2,6 +2,7 @@ const { describe, it, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const bcrypt = require("bcryptjs");
 const request = require("supertest");
 
@@ -80,8 +81,10 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
       .set("Accept-Encoding", "gzip")
       .expect(200);
 
-    assert.match(loginHtml.headers["vary"] || "", /Accept-Encoding/i);
-    assert.equal(loginHtml.headers["cache-control"], "private, no-cache");
+    assert.match(loginHtml.headers["vary"] || "", /\bCookie\b/i);
+    assert.match(loginHtml.headers["vary"] || "", /\bAccept-Encoding\b/i);
+    assert.equal(loginHtml.headers["cache-control"], "private, no-store");
+    assert.equal(loginHtml.headers["etag"], undefined);
     assert.ok(!/seed-data\.js/.test(loginHtml.text), "HTTP server HTML must omit file:// seed-data.js");
     assert.match(loginHtml.text, /rel="preload" href="\.\.\/assets\/fonts\/source-sans-3-400\.woff2"/);
     assert.match(loginHtml.text, /rel="preload" href="\.\.\/assets\/fonts\/barlow-condensed-600\.woff2"/);
@@ -144,13 +147,15 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
     assert.match(unauthMe.headers["content-type"] || "", /application\/json/i);
     assert.equal(unauthMe.body.error, "Sign in required.");
 
-    // Verify authenticated dashboard HTML embeds __HPG_BOOT_USER__ inside <head> with no-store cache headers
+    // Verify authenticated dashboard HTML embeds __HPG_BOOT_USER__ inside <head> with private, no-store + Vary: Cookie
     const dashHtml = await request(csrfApp)
       .get("/pages/dashboard.html")
       .set("Cookie", "hpg_sid=valid-sid")
       .set("Accept-Encoding", "gzip")
       .expect(200);
-    assert.equal(dashHtml.headers["cache-control"], "private, no-store, no-cache");
+    assert.equal(dashHtml.headers["cache-control"], "private, no-store");
+    assert.match(dashHtml.headers["vary"] || "", /\bCookie\b/i);
+    assert.match(dashHtml.headers["vary"] || "", /\bAccept-Encoding\b/i);
     assert.match(dashHtml.text, /window\.__HPG_BOOT_USER__=/);
     assert.ok(
       dashHtml.text.indexOf("window.__HPG_BOOT_USER__=") < dashHtml.text.indexOf("</head>"),
@@ -167,6 +172,102 @@ describe("Optimisation: Compression, Caching, Pagination & Query Budgets", () =>
     assert.match(tokensCss, /html\[data-theme="dark"\]/);
     assert.match(compCss, /\.theme-toggle\b/);
     assert.match(uiJs, /toggleTheme/);
+  });
+
+  it("sends private, no-store and Vary: Cookie on every __HPG_BOOT_USER__ HTML response, escapes unsafe payloads, and complies with CSP", async () => {
+    const evilName = `O'Brien "Boss" </script><script>window.__PWNED__=1</script>\u2028\u2029<!--end-->`;
+    const evilPool = {
+      async query(sql) {
+        if (/FROM sessions s\s+JOIN users u/i.test(sql)) {
+          return {
+            rows: [
+              {
+                id: 7,
+                employee_code: "EMP-EVIL",
+                name: evilName,
+                username: "eviladmin",
+                role: "admin",
+                phone: "9999999999",
+                active: true,
+                joined_date: "2025-01-01",
+                created_at: new Date(),
+                last_activity_at: new Date(),
+                max_idle_minutes: 30
+              }
+            ]
+          };
+        }
+        return { rows: [] };
+      },
+      async connect() {
+        return { query: this.query, release() {} };
+      },
+      async end() {}
+    };
+
+    const app = createApp({
+      pool: evilPool,
+      rootDir,
+      config: {
+        port: 0,
+        databaseUrl: "postgresql://localhost/unused",
+        sessionSecret: "opt-test-session-secret-0123456789abcdef",
+        biometricKey: "opt-test-biometric-secret-0123456789abcdef",
+        scannerMode: "none",
+        trustProxy: 1,
+        cookieName: "hpg_sid",
+        csrfCookieName: "hpg_csrf",
+        sessionTtlMs: 3600 * 1000,
+        isProduction: true
+      }
+    });
+
+    // 1. Every HTML page route carrying __HPG_BOOT_USER__ (unauthenticated + authenticated)
+    const publicRoutes = ["/index.html", "/pages/login.html", "/pages/style-guide.html"];
+    for (const route of publicRoutes) {
+      const res = await request(app).get(route).expect(200);
+      assert.match(res.text, /window\.__HPG_BOOT_USER__/);
+      assert.match(res.text, /window\.__HPG_BOOT_USER__=null;/);
+      assert.ok(!res.text.includes("EMP-EVIL"), `${route} unauthenticated HTML must never leak user data`);
+      assert.ok(!res.text.includes("eviladmin"), `${route} unauthenticated HTML must never leak username`);
+      assert.equal(res.headers["cache-control"], "private, no-store");
+      assert.match(res.headers["vary"] || "", /\bCookie\b/i);
+      assert.equal(res.headers["etag"], undefined);
+      assert.match(res.headers["content-security-policy"] || "", /script-src[^;]*'self'[^;]*'unsafe-inline'/);
+    }
+
+    // Even Vercel wrapper must route all HTML via Express and preserve Cache-Control: private, no-store & Vary: Cookie
+    const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, "vercel.json"), "utf8"));
+    const lastRoute = vercelCfg.routes[vercelCfg.routes.length - 1];
+    assert.deepEqual(lastRoute, { src: "/(.*)", dest: "/api/index.js" });
+    assert.ok(!vercelCfg.routes.some((r) => /pages|index\.html/.test(r.src || "") && r.dest !== "/api/index.js"));
+
+    const authPages = ["/pages/dashboard.html", "/pages/planning.html", "/pages/trips.html", "/pages/login.html"];
+    for (const route of authPages) {
+      const res = await request(app)
+        .get(route)
+        .set("Cookie", "hpg_sid=valid-sid")
+        .set("Accept-Encoding", "gzip")
+        .expect(200);
+
+      assert.equal(res.headers["cache-control"], "private, no-store");
+      assert.match(res.headers["vary"] || "", /\bCookie\b/i);
+      assert.match(res.headers["content-security-policy"] || "", /script-src[^;]*'self'[^;]*'unsafe-inline'/);
+
+      // Extract the inline boot user script and verify no tag breakout or raw separator exists
+      const m = res.text.match(/<script>(window\.__HPG_BOOT_USER__=[\s\S]*?;)<\/script>/);
+      assert.ok(m, `${route} must contain <script>window.__HPG_BOOT_USER__=...;</script>`);
+      const scriptBody = m[1];
+      assert.ok(!/<\/script>/i.test(scriptBody), "Boot script must not contain </script>");
+      assert.ok(!/[<>&'\u2028\u2029]/.test(scriptBody), "Boot JSON must escape <, >, &, ', U+2028, U+2029");
+      assert.ok(!res.text.includes("</script><script>window.__PWNED__"), "Injected string must not break out of script tag");
+
+      const sandbox = { window: {} };
+      vm.runInNewContext(scriptBody, sandbox);
+      assert.equal(sandbox.window.__HPG_BOOT_USER__.name, evilName);
+      assert.equal(sandbox.window.__HPG_BOOT_USER__.employeeCode, "EMP-EVIL");
+      assert.equal(sandbox.window.__PWNED__, undefined);
+    }
   });
 
   it("configures Vercel CDN immutable routes cleanly without region override and configures serverless pool exit", () => {
