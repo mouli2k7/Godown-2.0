@@ -187,8 +187,8 @@
         year: "numeric",
         hour: "2-digit",
         minute: "2-digit",
-        hour12: false
-      }).format(date) + " IST";
+        hour12: true
+      }).format(date).replace(/\b(am|pm)\b/gi, function (m) { return m.toUpperCase(); }) + " IST";
     } catch (err) {
       return String(isoString);
     }
@@ -253,8 +253,8 @@
         timeZone: "Asia/Kolkata",
         hour: "2-digit",
         minute: "2-digit",
-        hour12: false
-      }).format(date) + " IST";
+        hour12: true
+      }).format(date).replace(/\b(am|pm)\b/gi, function (m) { return m.toUpperCase(); }) + " IST";
     } catch (err) {
       return String(isoString);
     }

@@ -185,8 +185,8 @@
               timeZone: "Asia/Kolkata",
               hour: "2-digit",
               minute: "2-digit",
-              hour12: false
-            }).format(now);
+              hour12: true
+            }).format(now).replace(/\b(am|pm)\b/gi, function (m) { return m.toUpperCase(); });
             dateEl.textContent = window.HPG_UI.formatTodayIst();
           } catch (err) {
             clockEl.textContent = "--:--";

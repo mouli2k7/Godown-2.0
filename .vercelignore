@@ -1,8 +1,15 @@
 .env
 .env.*
+.env.example
+.git/
+.DS_Store
 backups/
 logs/
 tests/
+docs/
+deploy/
+DESIGN.md
+README.md
 *.sql.enc
 *.enc
 *.sha256

@@ -21,6 +21,8 @@ function securityHeaders({ isProduction }) {
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     res.setHeader("X-DNS-Prefetch-Control", "off");
     res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
     res.setHeader("Content-Security-Policy", csp);
 
     if (isProduction && req.secure) {
@@ -116,8 +118,35 @@ function createCsrfProtection({ cookieName = "hpg_csrf" } = {}) {
   };
 }
 
+function createCorsGuard() {
+  return function corsGuardMiddleware(req, res, next) {
+    const originHeader = req.get("origin");
+    const expectedOrigin = getExpectedOrigin(req);
+
+    if (originHeader) {
+      if (!expectedOrigin) {
+        return res.status(403).json({ error: "Cross-origin API requests are not allowed." });
+      }
+      try {
+        const parsedOrigin = new URL(originHeader).origin.toLowerCase();
+        if (parsedOrigin !== expectedOrigin) {
+          return res.status(403).json({ error: "Cross-origin API requests are not allowed." });
+        }
+      } catch (err) {
+        return res.status(403).json({ error: "Invalid request origin." });
+      }
+    }
+
+    if (req.method === "OPTIONS") {
+      return res.status(204).end();
+    }
+    return next();
+  };
+}
+
 module.exports = {
   securityHeaders,
   issueCsrfCookie,
-  createCsrfProtection
+  createCsrfProtection,
+  createCorsGuard
 };

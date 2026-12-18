@@ -320,6 +320,14 @@ function createProfilesMemoryPool() {
       portalTabSessions = portalTabSessions.filter((x) => x.portal_token_hash !== params[0]);
       return { rows: [] };
     }
+    if (/DELETE FROM sessions WHERE user_id = \$1 AND sid <> \$2/i.test(normalized)) {
+      sessions = sessions.filter((s) => !(s.user_id === Number(params[0]) && s.sid !== params[1]));
+      return { rows: [] };
+    }
+    if (/DELETE FROM sessions WHERE user_id = \$1/i.test(normalized)) {
+      sessions = sessions.filter((s) => s.user_id !== Number(params[0]));
+      return { rows: [] };
+    }
     if (/DELETE FROM sessions WHERE sid = \$1/i.test(normalized)) {
       sessions = sessions.filter((s) => s.sid !== params[0]);
       return { rows: [] };

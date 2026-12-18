@@ -636,4 +636,17 @@ describe("Phase 2 Backend: Staff Profiles, 3-Finger Enrollment, Scanner Adapter,
     assert.equal(failOut.ok, false);
     assert.equal(failOut.status, "not_matched");
   });
+
+  it("formats displayed IST timestamps and kiosk clock in 12-hour format (AM/PM)", () => {
+    const { formatIstDateTime } = require("../backend/src/utils/dateIst");
+    const afternoon = formatIstDateTime("2026-12-18T11:35:00Z"); // 17:05 IST -> 05:05 PM IST
+    const midnight = formatIstDateTime("2026-12-18T18:35:00Z");  // 00:05 IST -> 12:05 AM IST
+    assert.match(afternoon, /\b0?5:05\s+PM\s+IST$/);
+    assert.match(midnight, /\b12:05\s+AM\s+IST$/);
+
+    const uiJs = fs.readFileSync(path.resolve(__dirname, "../assets/js/ui.js"), "utf8");
+    const kioskHtml = fs.readFileSync(path.resolve(__dirname, "../pages/attendance-kiosk.html"), "utf8");
+    assert.ok(!/hour12:\s*false/.test(uiJs), "ui.js must use 12-hour format, not hour12: false");
+    assert.ok(!/hour12:\s*false/.test(kioskHtml), "attendance-kiosk.html must use 12-hour format, not hour12: false");
+  });
 });

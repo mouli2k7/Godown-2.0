@@ -8,7 +8,7 @@ const IST_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-IN", {
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
-  hour12: false
+  hour12: true
 });
 
 function getIstDateString(dateInput = new Date()) {
@@ -32,7 +32,7 @@ function formatIstDateTime(dateInput) {
   if (!dateInput) return "—";
   const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
   if (Number.isNaN(date.getTime())) return String(dateInput);
-  return IST_DATETIME_FORMATTER.format(date) + " IST";
+  return IST_DATETIME_FORMATTER.format(date).replace(/\b(am|pm)\b/gi, (m) => m.toUpperCase()) + " IST";
 }
 
 function formatDateOnly(val) {

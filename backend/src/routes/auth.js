@@ -21,8 +21,9 @@ const TOTP_MAX_FAILED_ATTEMPTS = 5;
 const TOTP_LOCKOUT_MINUTES = 15;
 const MFA_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
-function createAuthRouter({ pool, config, loginRateLimiter }) {
+function createAuthRouter({ pool, config, loginRateLimiter, authChallengeRateLimiter }) {
   const router = express.Router();
+  const challengeLimiter = authChallengeRateLimiter || ((req, res, next) => next());
   const totpEncKey = config.biometricKey || config.sessionSecret;
   const mfaCookieName = config.mfaCookieName || "hpg_mfa";
 
@@ -89,6 +90,9 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
       }
       if (!password) {
         return res.status(400).json({ error: "Enter your password." });
+      }
+      if (identifier.length > 128 || /[\x00-\x1f\x7f]/.test(identifier) || password.length > 128 || password.includes("\x00")) {
+        return res.status(401).json({ error: "Invalid username or password." });
       }
 
       const result = await pool.query(
@@ -167,7 +171,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
     }
   });
 
-  router.post("/login/verify-2fa", async (req, res, next) => {
+  router.post("/login/verify-2fa", challengeLimiter, async (req, res, next) => {
     try {
       const rawChallenge = req.cookies ? req.cookies[mfaCookieName] : "";
       if (!rawChallenge) {
@@ -373,7 +377,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
     }
   });
 
-  router.post("/totp/verify-setup", requireRole("admin"), async (req, res, next) => {
+  router.post("/totp/verify-setup", challengeLimiter, requireRole("admin"), async (req, res, next) => {
     try {
       const code = String(req.body.code || "").trim();
       if (!/^\d{6}$/.test(code)) {
@@ -436,7 +440,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
     }
   });
 
-  router.post("/totp/regenerate-recovery", requireRole("admin"), async (req, res, next) => {
+  router.post("/totp/regenerate-recovery", challengeLimiter, requireRole("admin"), async (req, res, next) => {
     try {
       const password = String(req.body.password || "");
       const code = String(req.body.code || "").trim();
@@ -491,7 +495,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
     }
   });
 
-  router.post("/totp/disable", requireRole("admin"), async (req, res, next) => {
+  router.post("/totp/disable", challengeLimiter, requireRole("admin"), async (req, res, next) => {
     try {
       const password = String(req.body.password || "");
       const code = String(req.body.code || "").trim();
@@ -599,7 +603,7 @@ function createAuthRouter({ pool, config, loginRateLimiter }) {
     }
   });
 
-  router.post("/impersonate", requireAuth, async (req, res, next) => {
+  router.post("/impersonate", challengeLimiter, requireAuth, async (req, res, next) => {
     try {
       const realAdmin =
         req.user.impersonatedBy && req.user.impersonatedBy.role === "admin"

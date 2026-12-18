@@ -235,7 +235,14 @@ async function deleteSession(pool, rawToken, secret) {
   await pool.query("DELETE FROM sessions WHERE sid = $1", [sid]);
 }
 
-async function deleteUserSessions(client, userId) {
+async function deleteUserSessions(client, userId, options = {}) {
+  const exceptRawToken = options && options.exceptRawToken ? String(options.exceptRawToken) : "";
+  const secret = options && options.secret ? String(options.secret) : "";
+  if (exceptRawToken && secret) {
+    const exceptSid = hashSessionToken(exceptRawToken, secret);
+    await client.query("DELETE FROM sessions WHERE user_id = $1 AND sid <> $2", [userId, exceptSid]);
+    return;
+  }
   await client.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
 }
 
