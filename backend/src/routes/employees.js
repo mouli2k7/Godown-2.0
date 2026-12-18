@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const { requireAuth, requireRole } = require("../middleware/auth");
+const { deleteUserSessions } = require("../services/sessionService");
 const { insertAuditLog } = require("../services/auditService");
 const { toSafeUser, findUserByParam, SAFE_USER_SELECT_COLS } = require("../services/userService");
 const { getRoleLabel } = require("../permissions");
@@ -18,9 +19,14 @@ const {
 const FINGER_POSITIONS = ["thumb", "index", "middle"];
 const BCRYPT_ROUNDS = 10;
 
+function hasControlChars(val) {
+  return /[\x00-\x1f\x7f]/.test(String(val || ""));
+}
+
 function isValidEmail(val) {
   const s = String(val || "").trim();
   if (!s) return true;
+  if (s.length > 254 || hasControlChars(s)) return false;
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 }
 
@@ -41,7 +47,10 @@ async function findProfileRequestByParam(db, reqParam) {
 }
 
 function protectTemplate(rawTemplate, secret) {
-  const keyMaterial = secret || "hpg-template-protect";
+  const keyMaterial = String(secret || "");
+  if (!keyMaterial) {
+    throw new Error("Encryption secret (BIOMETRIC_ENCRYPTION_KEY or SESSION_SECRET) is required.");
+  }
   const digest = crypto
     .createHmac("sha256", keyMaterial)
     .update(String(rawTemplate))
@@ -192,6 +201,10 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
         [nextName, nextUsername, nextPasswordHash, nextPhone, target.id]
       );
       const updatedUser = updatedUserRes.rows[0];
+
+      if (currentReq.has_password_change && currentReq.new_password_hash) {
+        await deleteUserSessions(client, target.id);
+      }
 
       const detailsFields = {
         email: nextEmail,
@@ -424,21 +437,29 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
         req.body.designation !== undefined ? String(req.body.designation || "").trim() : currentExtra.designation;
       const nextPassword = req.body.password !== undefined ? String(req.body.password) : "";
 
-      if (!nextName) {
+      if (!nextName || nextName.length > 120 || hasControlChars(nextName)) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "Enter full name." });
+        return res.status(400).json({ error: "Enter a valid full name (up to 120 characters)." });
       }
-      if (!nextUsername || nextUsername.length < 3 || /\s/.test(nextUsername)) {
+      if (nextDesignation.length > 120 || hasControlChars(nextDesignation)) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "Enter a User ID (at least 3 characters, no spaces)." });
+        return res.status(400).json({ error: "Designation must be under 120 characters." });
+      }
+      if (nextPhone.length > 32 || hasControlChars(nextPhone)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a valid phone number." });
+      }
+      if (!nextUsername || nextUsername.length < 3 || nextUsername.length > 64 || /\s/.test(nextUsername) || hasControlChars(nextUsername)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a User ID (3-64 characters, no spaces)." });
       }
       if (!isValidEmail(nextEmail)) {
         await client.query("ROLLBACK");
         return res.status(400).json({ error: "Enter a valid mail ID." });
       }
-      if (nextPassword && nextPassword.length < 6) {
+      if (nextPassword && (nextPassword.length < 6 || nextPassword.length > 128 || nextPassword.includes("\x00"))) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "Password must be at least 6 characters." });
+        return res.status(400).json({ error: "Password must be between 6 and 128 characters." });
       }
 
       if (nextUsername !== current.username.toLowerCase()) {
@@ -461,6 +482,16 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
         [nextName, nextUsername, passwordHash, nextPhone, current.id]
       );
       const updated = updatedRes.rows[0];
+      if (nextPassword) {
+        const currentCookieToken = req.cookies && config.cookieName ? req.cookies[config.cookieName] : "";
+        await deleteUserSessions(
+          client,
+          current.id,
+          current.id === req.user.id && currentCookieToken && config.sessionSecret
+            ? { exceptRawToken: currentCookieToken, secret: config.sessionSecret }
+            : {}
+        );
+      }
       const savedExtra = await upsertUserProfileDetails(
         client,
         current.id,
@@ -533,21 +564,33 @@ function createEmployeesRouter({ pool, config, scannerAdapter }) {
       const nextPassword = req.body.password !== undefined ? String(req.body.password) : "";
       const reason = String(req.body.reason || "").trim();
 
-      if (!nextName) {
+      if (!nextName || nextName.length > 120 || hasControlChars(nextName)) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "Enter full name." });
+        return res.status(400).json({ error: "Enter a valid full name (up to 120 characters)." });
       }
-      if (!nextUsername || nextUsername.length < 3 || /\s/.test(nextUsername)) {
+      if (nextDesignation.length > 120 || hasControlChars(nextDesignation)) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "Enter a User ID (at least 3 characters, no spaces)." });
+        return res.status(400).json({ error: "Designation must be under 120 characters." });
+      }
+      if (nextPhone.length > 32 || hasControlChars(nextPhone)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a valid phone number." });
+      }
+      if (reason.length > 500 || reason.includes("\x00")) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Reason must be under 500 characters." });
+      }
+      if (!nextUsername || nextUsername.length < 3 || nextUsername.length > 64 || /\s/.test(nextUsername) || hasControlChars(nextUsername)) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ error: "Enter a User ID (3-64 characters, no spaces)." });
       }
       if (!isValidEmail(nextEmail)) {
         await client.query("ROLLBACK");
         return res.status(400).json({ error: "Enter a valid mail ID." });
       }
-      if (nextPassword && nextPassword.length < 6) {
+      if (nextPassword && (nextPassword.length < 6 || nextPassword.length > 128 || nextPassword.includes("\x00"))) {
         await client.query("ROLLBACK");
-        return res.status(400).json({ error: "New password must be at least 6 characters." });
+        return res.status(400).json({ error: "New password must be between 6 and 128 characters." });
       }
 
       if (nextUsername !== target.username.toLowerCase()) {

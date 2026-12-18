@@ -5,6 +5,9 @@ const VALID_SCANNER_MODES = ["none", "simulator", "device"];
 const WEAK_SECRETS = new Set([
   "",
   "replace-with-a-long-random-secret",
+  "replace-with-a-long-random-biometric-key",
+  "replace-with-a-long-random-backup-key",
+  "change-me-1234",
   "dev-secret",
   "changeme",
   "secret"
@@ -42,9 +45,15 @@ function getConfig(overrides = {}) {
   const scannerMode = String(overrides.scannerMode || process.env.SCANNER_MODE || "none")
     .trim()
     .toLowerCase();
-  const trustProxy = parseTrustProxy(
-    overrides.trustProxy !== undefined ? overrides.trustProxy : process.env.TRUST_PROXY
-  );
+  const rawTrustProxy =
+    overrides.trustProxy !== undefined
+      ? overrides.trustProxy
+      : process.env.TRUST_PROXY !== undefined && process.env.TRUST_PROXY !== ""
+        ? process.env.TRUST_PROXY
+        : process.env.VERCEL === "1"
+          ? 1
+          : undefined;
+  const trustProxy = parseTrustProxy(rawTrustProxy);
   const isProduction = (overrides.nodeEnv || process.env.NODE_ENV) === "production";
   const requireTrustedKiosk = isProduction
     ? true
@@ -91,8 +100,15 @@ function assertServerConfig(cfg) {
   if (cfg.isProduction && cfg.scannerMode === "simulator") {
     throw new Error("Refusing to start: SCANNER_MODE=simulator is not allowed when NODE_ENV=production.");
   }
+  const effectiveBioKey = cfg.biometricKey !== undefined ? cfg.biometricKey : cfg.sessionSecret;
+  if (WEAK_SECRETS.has(String(effectiveBioKey || "").trim())) {
+    throw new Error("BIOMETRIC_ENCRYPTION_KEY must be set to a strong secret.");
+  }
   if (cfg.isProduction && String(cfg.sessionSecret).length < 32) {
     throw new Error("SESSION_SECRET must be at least 32 characters in production.");
+  }
+  if (cfg.isProduction && String(effectiveBioKey).length < 32) {
+    throw new Error("BIOMETRIC_ENCRYPTION_KEY must be at least 32 characters in production.");
   }
 }
 

@@ -6,8 +6,8 @@ const express = require("express");
 const cookieParser = require("cookie-parser");
 
 const { attachSessionUser, requireAuth, requireRole, renderStatusHtml } = require("./middleware/auth");
-const { createLoginRateLimiter } = require("./middleware/rateLimit");
-const { securityHeaders, createCsrfProtection } = require("./middleware/security");
+const { createLoginRateLimiter, createAuthChallengeRateLimiter, createApiRateLimiter } = require("./middleware/rateLimit");
+const { securityHeaders, createCsrfProtection, createCorsGuard } = require("./middleware/security");
 const { createCompressionMiddleware } = require("./middleware/compression");
 const { toSafeUser } = require("./services/userService");
 const { createAuthRouter } = require("./routes/auth");
@@ -26,7 +26,7 @@ const { createReportsRouter } = require("./routes/reports");
 const { createPlanningRouter } = require("./routes/planning");
 const { createScannerAdapter } = require("./services/scannerAdapter");
 
-function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
+function createApp({ pool, config, rootDir, loginRateLimitOptions, authChallengeRateLimitOptions, apiRateLimitOptions }) {
   const scannerAdapter = createScannerAdapter({
     mode: config.scannerMode || "none",
     isProduction: Boolean(config.isProduction)
@@ -216,6 +216,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
   app.use(
     "/assets",
     express.static(path.join(projectRoot, "assets"), {
+      dotfiles: "ignore",
       etag: true,
       maxAge: "1h",
       setHeaders(res, filePath, _stat) {
@@ -238,11 +239,14 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
     })
   );
 
+  app.use("/api", createCorsGuard());
+  app.use("/api", createApiRateLimiter(apiRateLimitOptions));
   app.use("/api", createCsrfProtection({ cookieName: config.csrfCookieName || "hpg_csrf" }));
 
   const loginRateLimiter = createLoginRateLimiter(loginRateLimitOptions);
+  const authChallengeRateLimiter = createAuthChallengeRateLimiter(authChallengeRateLimitOptions);
 
-  app.use("/api/auth", createAuthRouter({ pool, config, loginRateLimiter }));
+  app.use("/api/auth", createAuthRouter({ pool, config, loginRateLimiter, authChallengeRateLimiter }));
   app.use("/api/users", createUsersRouter({ pool, config }));
   app.use("/api/scanner", createScannerRouter({ scannerAdapter }));
   app.use("/api/employees", createEmployeesRouter({ pool, config, scannerAdapter }));
@@ -427,7 +431,7 @@ function createApp({ pool, config, rootDir, loginRateLimitOptions }) {
       code: err && err.code ? String(err.code) : "INTERNAL_ERROR",
       message: err && err.message ? String(err.message) : "Unexpected error"
     });
-    if (req.path.startsWith("/api/")) {
+    if ((req.originalUrl && req.originalUrl.startsWith("/api/")) || req.path.startsWith("/api/")) {
       return res.status(500).json({ error: "Request could not be completed. Nothing was saved." });
     }
     return res.status(500).send("Internal server error.");

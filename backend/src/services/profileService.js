@@ -12,7 +12,11 @@ function isMissingProfileSchemaOrMockErr(err) {
 }
 
 function getProfileEncKey(config = {}) {
-  return config.biometricKey || config.sessionSecret || "hpg-profile-fallback-key";
+  const key = config.biometricKey || config.sessionSecret || "";
+  if (!key) {
+    throw new Error("Encryption secret (BIOMETRIC_ENCRYPTION_KEY or SESSION_SECRET) is required.");
+  }
+  return key;
 }
 
 function encryptPortalPassword(plainPassword, config) {

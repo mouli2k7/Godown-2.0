@@ -16,6 +16,38 @@ function createLoginRateLimiter(options = {}) {
   });
 }
 
+function createAuthChallengeRateLimiter(options = {}) {
+  const windowMs = options.windowMs || 15 * 60 * 1000;
+  const max = options.max || 25;
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: "Too many verification attempts. Wait before trying again."
+    }
+  });
+}
+
+function createApiRateLimiter(options = {}) {
+  const windowMs = options.windowMs || 60 * 1000;
+  const max = options.max || 300;
+
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: "Too many API requests from this client. Slow down and try again shortly."
+    }
+  });
+}
+
 module.exports = {
-  createLoginRateLimiter
+  createLoginRateLimiter,
+  createAuthChallengeRateLimiter,
+  createApiRateLimiter
 };
